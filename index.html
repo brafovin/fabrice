@@ -324,7 +324,8 @@ function makePlayer(team, spec, id){
     dx: team === 0 ? 1 : -1, dy: 0,   // Blickrichtung
     stun: 0, slide: 0, slideCd: 0,
     stamina: 1, kickCd: 0, sprint: false, dive: 0,
-    yellow: 0, off: false, fouls: 0        // Verwarnung, Platzverweis, Foulkonto
+    yellow: 0, off: false, fouls: 0,       // Verwarnung, Platzverweis, Foulkonto
+    anim: id * 1.7                         // Phase im Laufzyklus, damit nicht alle gleich laufen
   };
 }
 
@@ -1168,15 +1169,97 @@ function drawPitch(){
   ctx.lineCap = "butt";
 }
 
+/* --------------------- Spielerfiguren ---------------------- */
+// Aussehen haengt an Nummer und Team, damit Gastgeber und Mitspieler dasselbe sehen
+const HAUT = ["#f4cba6","#e5b184","#cf9160","#a86c3e","#7d4a28","#5c3520"];
+const HAAR = ["#241611","#3d2718","#6b4423","#b8893f","#141414","#8d8d8d"];
+const hautVon = p => HAUT[(p.num * 3 + p.team * 2 + p.id) % HAUT.length];
+// Zu dunkler Haut gehoert nie das dunkelste Haar – sonst verschwindet das Gesicht
+const haarVon = p => {
+  const h = (p.num * 3 + p.team * 2 + p.id) % HAUT.length;
+  const i = (p.num * 5 + p.team * 3) % HAAR.length;
+  return HAAR[h >= 4 ? 2 + (i % 4) : i];
+};
+
+// Laufzyklus: je schneller einer laeuft, desto schneller die Beine
+function animiere(dt){
+  for (const p of players){
+    if (p.off) continue;
+    const v = Math.hypot(p.vx, p.vy);
+    p.anim = (p.anim || 0) + dt * (1.6 + v * .055);
+  }
+}
+
+// Ein Mensch von oben: Schultern, Kopf, schwingende Arme und Beine.
+// Alles in Blickrichtung gedreht, +x zeigt nach vorn.
+function drawHuman(p){
+  const gk     = p.role === "GK";
+  const trikot = gk ? "#f5c542" : (p.team === 0 ? "#2f7ef7" : "#ef4d4d");
+  const rand   = gk ? "#a3810f" : (p.team === 0 ? "#1a4fa8" : "#a32626");
+  const hose   = gk ? "#39404e" : "#eef3ff";
+  const haut   = hautVon(p), haar = haarVon(p);
+  const flach  = p.slide > 0 || p.stun > 0;       // liegt in der Graetsche oder am Boden
+  const tempo  = Math.hypot(p.vx, p.vy);
+  const schwung = flach ? 1 : Math.sin(p.anim || 0) * clamp(tempo / 170, .18, 1);
+
+  ctx.save();
+  ctx.translate(p.x, p.y);
+  ctx.rotate(Math.atan2(p.dy, p.dx));
+  if (p.stun > 0) ctx.rotate(Math.sin(performance.now()/40) * .35);
+  ctx.lineCap = "round";
+
+  // Beine mit Stutzen und Schuhen
+  for (const seite of [-1, 1]){
+    const t  = seite * schwung;
+    const bx = flach ? 11 + seite * 2 : 1 + t * 8;
+    const by = seite * (flach ? 3.4 : 4);
+    ctx.strokeStyle = haut; ctx.lineWidth = 4.6;
+    ctx.beginPath(); ctx.moveTo(-2.5, by * .6); ctx.lineTo(bx, by); ctx.stroke();
+    ctx.strokeStyle = rand; ctx.lineWidth = 4.2;           // Stutzen
+    ctx.beginPath(); ctx.moveTo(bx - (bx + 2.5) * .42, by); ctx.lineTo(bx, by); ctx.stroke();
+    ctx.fillStyle = "#151a26";                             // Schuh
+    ctx.beginPath(); ctx.ellipse(bx + 1.4, by, 3, 2.1, 0, 0, Math.PI*2); ctx.fill();
+  }
+
+  // Arme, gegenlaeufig zu den Beinen – kurz gehalten, damit die Figur kompakt bleibt
+  for (const seite of [-1, 1]){
+    const t  = -seite * schwung;
+    const ax = flach ? -5 : .5 + t * 4.5;
+    const ay = seite * (flach ? 7 : 9.2);
+    ctx.strokeStyle = haut; ctx.lineWidth = 3.2;
+    ctx.beginPath(); ctx.moveTo(.5, seite * 5); ctx.lineTo(ax, ay); ctx.stroke();
+    ctx.fillStyle = gk ? "#e8eefc" : haut;                 // der Torwart traegt Handschuhe
+    ctx.beginPath(); ctx.arc(ax, ay, 2.1, 0, Math.PI*2); ctx.fill();
+  }
+
+  // Hose, dann Trikot darueber
+  ctx.fillStyle = hose;
+  ctx.beginPath(); ctx.ellipse(flach ? 1 : -4, 0, flach ? 4.5 : 3.4, 6.2, 0, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = trikot; ctx.strokeStyle = rand; ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.ellipse(flach ? -1 : -.5, 0, flach ? 10 : 6.4, flach ? 6 : 8.4, 0, 0, Math.PI*2);
+  ctx.fill(); ctx.stroke();
+
+  // Kopf: klein, sitzt vorn auf den Schultern, der Haarschopf zeigt nach hinten
+  const kx = flach ? -8 : 4.4;
+  ctx.fillStyle = haut;
+  ctx.beginPath(); ctx.arc(kx, 0, 4.6, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = haar;
+  ctx.beginPath(); ctx.arc(kx - 1.5, 0, 3.9, Math.PI*.5, Math.PI*1.5); ctx.fill();
+  ctx.strokeStyle = "rgba(10,14,22,.4)"; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.arc(kx, 0, 4.6, 0, Math.PI*2); ctx.stroke();
+
+  ctx.restore();
+  ctx.lineCap = "butt";
+}
+
 function drawPlayer(p){
   const sitz = seatOfPlayer(p);
   const isActive = !!sitz && sitz.id === meineId();
-  const col = p.team === 0 ? "#2f7ef7" : "#ef4d4d";
-  const dark = p.team === 0 ? "#1a4fa8" : "#a32626";
 
   // Schatten
   ctx.fillStyle = "rgba(0,0,0,.28)";
-  ctx.beginPath(); ctx.ellipse(p.x, p.y + 9, P_R*1.05, P_R*.5, 0, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(p.x + 2, p.y + 9, P_R*1.1, P_R*.52, 0, 0, Math.PI*2); ctx.fill();
 
   if (isActive){                                   // eigener Spieler
     ctx.strokeStyle = "#ffd166"; ctx.lineWidth = 3;
@@ -1203,28 +1286,16 @@ function drawPlayer(p){
     ctx.fillText(sitz.name, p.x, y);
   }
 
-  ctx.save();
-  ctx.translate(p.x, p.y);
-  if (p.slide > 0) ctx.rotate(Math.atan2(p.dy, p.dx));
-  if (p.stun > 0) ctx.rotate(Math.sin(performance.now()/40) * .35);
+  drawHuman(p);
 
-  ctx.fillStyle = p.role === "GK" ? "#f5c542" : col;
-  ctx.strokeStyle = p.role === "GK" ? "#a3810f" : dark;
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  if (p.slide > 0) ctx.ellipse(0, 0, P_R*1.5, P_R*.75, 0, 0, Math.PI*2);
-  else ctx.arc(0, 0, P_R, 0, Math.PI*2);
-  ctx.fill(); ctx.stroke();
-
-  // Blickrichtung
-  ctx.strokeStyle = "rgba(255,255,255,.85)"; ctx.lineWidth = 3;
-  ctx.beginPath(); ctx.moveTo(0,0); ctx.lineTo(p.dx*P_R*1.35, p.dy*P_R*1.35); ctx.stroke();
-  ctx.restore();
-
-  ctx.fillStyle = "#fff";
-  ctx.font = "bold 11px Segoe UI, sans-serif";
+  // Rueckennummer auf dem Trikot – hinter dem Kopf, aber immer aufrecht lesbar
+  const nx = p.x - p.dx * 2.6, ny = p.y - p.dy * 2.6;
+  ctx.font = "bold 9px Segoe UI, sans-serif";
   ctx.textAlign = "center"; ctx.textBaseline = "middle";
-  ctx.fillText(p.num, p.x, p.y - .5);
+  ctx.lineWidth = 2.5; ctx.strokeStyle = "rgba(10,14,22,.6)";
+  ctx.strokeText(p.num, nx, ny);
+  ctx.fillStyle = "#fff";
+  ctx.fillText(p.num, nx, ny);
 
   // Verwarnt: kleine gelbe Karte an der Schulter
   if (p.yellow){
@@ -1563,8 +1634,12 @@ function glaetteZumStand(dt){
   const k = Math.min(1, 24 * dt), kb = Math.min(1, 34 * dt);
   for (let i = 0; i < players.length; i++){
     const p = players[i], o = i * 5;
+    const vorX = p.x, vorY = p.y;
     p.x += (z.pl[o]   - p.x) * k;
     p.y += (z.pl[o+1] - p.y) * k;
+    // Tempo aus der Bewegung ableiten, damit die Beine auch beim Mitspieler laufen
+    p.vx = (p.x - vorX) / Math.max(dt, .001);
+    p.vy = (p.y - vorY) / Math.max(dt, .001);
     p.dx = z.pl[o+2]; p.dy = z.pl[o+3];
     p.stun   = (z.pl[o+4] & 1) ? .1 : 0;
     p.slide  = (z.pl[o+4] & 2) ? .1 : 0;
@@ -1665,6 +1740,7 @@ function loop(now){
     sendeNetz({ t:"ping", z: now });
   }
   pressed.clear();
+  animiere(dt);
   render();
 }
 

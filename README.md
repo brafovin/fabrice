@@ -53,6 +53,7 @@ dort noch Platz ist. Alle nicht besetzten Positionen übernimmt die KI.
 ### Wer sitzt wo
 
 - Jeder steuert **einen** Feldspieler, erkennbar am gelben Ring; die Namen stehen über den Köpfen.
+  Alle anderen laufen mit — jeder Spieler ist eine eigene Figur mit Trikotnummer.
 - Wer den Ball bekommt, wird automatisch übernommen. **C** wechselt zum nächsten freien
   Mitspieler — nie zu einem, den schon jemand anderes steuert.
 - Wie im echten Spiel: eine Mannschaft spielt von links nach rechts, die andere umgekehrt.
@@ -162,6 +163,13 @@ Seite ein Feldspieler und ein Torwart.
 
 `index.html` ist das komplette Spiel: Canvas-2D-Rendering, feste Physikschrittweite (60 Hz)
 mit Akkumulator, WebAudio für die Soundeffekte. Kein Framework, keine externen Assets.
+
+Die Spieler sind gezeichnete Menschen — Kopf, Schultern, Trikot, Hose, Stutzen und Schuhe,
+dazu Arme und Beine, die im Laufzyklus gegenläufig schwingen. Die Figur dreht sich in
+Blickrichtung, in der Grätsche liegt sie gestreckt am Boden. Hautton und Haarfarbe kommen
+aus `HAUT` und `HAAR` und hängen an Rückennummer und Mannschaft — deshalb sieht jeder
+Mitspieler dieselben Gesichter, ohne dass etwas übers Netz muss. Die Rückennummer bleibt
+immer aufrecht lesbar, der Torwart trägt gelb und Handschuhe.
 
 `server.js` ist der Raum-Server: ein HTTP-Server für die Dateien plus eine selbst
 geschriebene WebSocket-Implementierung (Handshake und Framing nach RFC 6455) — deshalb
