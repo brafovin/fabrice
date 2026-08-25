@@ -205,7 +205,11 @@ const pressed = new Set();
 const HANDLED = new Set(["Space","ArrowUp","ArrowDown","ArrowLeft","ArrowRight",
                          "KeyA","KeyB","KeyC","Enter","KeyP","KeyR","KeyM"]);
 
+// Waehrend in ein Textfeld getippt wird, gehoert die Tastatur dem Feld und nicht dem Spiel
+const tipptGerade = el => !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable);
+
 addEventListener("keydown", e => {
+  if (tipptGerade(e.target)) return;
   if (HANDLED.has(e.code)) e.preventDefault();
   if (!keys.has(e.code)) pressed.add(e.code);
   keys.add(e.code);
@@ -213,6 +217,8 @@ addEventListener("keydown", e => {
 });
 addEventListener("keyup", e => { keys.delete(e.code); });
 addEventListener("blur", () => keys.clear());
+// Beim Sprung in ein Textfeld nichts gedrueckt lassen
+addEventListener("focusin", e => { if (tipptGerade(e.target)) keys.clear(); });
 
 const down = c => keys.has(c);
 const hit  = c => pressed.has(c);
@@ -660,7 +666,7 @@ function humanControl(p, dt, seat){
 
   const hasBall = ball.owner === p;
   const wantsSprint = inp.sprint && p.stamina > .05;
-  p.sprint = wantsSprint && (ax || ay);
+  p.sprint = !!(wantsSprint && (ax || ay));
 
   let maxSpeed = hasBall ? 190 : 212;
   if (p.sprint) maxSpeed *= hasBall ? 1.28 : 1.32;
@@ -1461,6 +1467,7 @@ for (const b of document.querySelectorAll(".opt[data-mode], .opt[data-diff]")){
     if (b.dataset.mode) settings.mode = b.dataset.mode;
     if (b.dataset.diff) settings.diff = b.dataset.diff;
     audioUnlock(); beep(620, .05, "sine", .05);
+    b.blur();
     paintOptions();
     if (net.inRoom) sendeNetz({ t:"aufstellung", modus: settings.mode, stufe: settings.diff });
   });
@@ -1471,10 +1478,12 @@ const spielerName = () => (nameEin.value || "").trim() || "Spieler";
 
 document.getElementById("btnErstellen").addEventListener("click", () => {
   audioUnlock();
+  nameEin.blur(); codeEin.blur();
   verbinde(() => sendeNetz({ t:"erstellen", name: spielerName() }));
 });
 document.getElementById("btnBeitreten").addEventListener("click", () => {
   audioUnlock();
+  nameEin.blur(); codeEin.blur();
   const code = codeEin.value.trim().toUpperCase();
   if (code.length !== 4){ hinweis("Bitte den vierstelligen Raumcode eingeben.", true); return; }
   verbinde(() => sendeNetz({ t:"beitreten", code, name: spielerName() }));
@@ -1488,6 +1497,7 @@ codeEin.addEventListener("keydown", e => { if (e.key === "Enter") document.getEl
 
 startBtn.addEventListener("click", () => {
   audioUnlock();
+  startBtn.blur();
   if (net.inRoom && !net.host){ hinweis("Nur der Gastgeber pfeift an.", true); return; }
   if (net.inRoom) sendeNetz({ t:"start" });   // Mitspieler zuerst informieren
   newMatch();                                 // startet frisch mit den gewaehlten Einstellungen
