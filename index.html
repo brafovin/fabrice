@@ -87,6 +87,11 @@
   #setup{display:flex;gap:6px;align-items:center}
   .chip{background:#1b2a44;border:1px solid var(--line);border-radius:999px;
     padding:4px 11px;font-size:11.5px;font-weight:700;color:#bcd0f0;letter-spacing:.6px}
+  .karten{display:flex;gap:4px;align-items:center;min-height:18px}
+  .karte{display:inline-flex;align-items:center;justify-content:center;width:14px;height:19px;
+    border-radius:3px;font:800 10px/1 inherit;box-shadow:0 2px 6px rgba(0,0,0,.55)}
+  .karte.g{background:var(--accent2);color:#3a2c05}
+  .karte.r{background:var(--away);color:#fff}
   #legend{width:min(96vw,1050px);display:flex;flex-wrap:wrap;gap:8px;justify-content:center;
     color:var(--muted);font-size:12.5px}
   #legend .k{font-size:12.5px}
@@ -95,9 +100,9 @@
 <body>
 
 <div id="hud">
-  <div class="team"><span class="dot home" id="dotLinks"></span><span>DEIN TEAM</span></div>
+  <div class="team"><span class="dot home" id="dotLinks"></span><span>DEIN TEAM</span><span class="karten" id="kartenLinks"></span></div>
   <div id="score">0 : 0</div>
-  <div class="team"><span>GEGNER</span><span class="dot away" id="dotRechts"></span></div>
+  <div class="team"><span class="karten" id="kartenRechts"></span><span>GEGNER</span><span class="dot away" id="dotRechts"></span></div>
   <div id="setup"><span class="chip" id="chipNetz" hidden>offline</span><span class="chip" id="chipMode">1 vs 1</span><span class="chip" id="chipDiff">Einfach</span></div>
   <div id="clock"><b>00:00</b><span id="period">1. Halbzeit</span></div>
 </div>
@@ -111,7 +116,7 @@
       <div class="k"><kbd>← ↑ ↓ →</kbd> Laufen</div>
       <div class="k"><kbd>Leer</kbd> Schuss (halten = Power)</div>
       <div class="k"><kbd>A</kbd> Dribbeln / Sprint</div>
-      <div class="k"><kbd>B</kbd> Grätsche (Slide)</div>
+      <div class="k"><kbd>B</kbd> Grätsche — Foul gibt Karten</div>
       <div class="k"><kbd>C</kbd> Spieler wechseln</div>
       <div class="k"><kbd>Enter</kbd> Pass</div>
     </div>
@@ -155,6 +160,7 @@
   <div class="k"><kbd>R</kbd> Neues Spiel</div>
   <div class="k"><kbd>M</kbd> Sound an/aus</div>
   <div class="k"><kbd>Esc</kbd> Menü (Modus &amp; Schwierigkeit)</div>
+  <div class="k"><span class="karte g"></span> Verwarnung <span class="karte r"></span> Platzverweis</div>
 </div>
 
 <script>
@@ -173,6 +179,14 @@ const PAD  = 22;                      // Seitenlinie: hier endet das Spielfeld
 const CROSSBAR  = 2.75;               // Latte (Ballhoehe-Einheiten)
 const P_R = 13;                       // Spielerradius
 const B_R = 8;                        // Ballradius
+
+/* Schiedsrichter: ab wann eine Graetsche ein Foul ist und wie hart bestraft wird */
+const FOUL_BALL_NAH  = 30;            // so nah am Ball gilt die Graetsche als sauber
+const FOUL_BALL_WEIT = 62;            // so weit weg war der Ball ausser Reichweite
+const FOUL_TEMPO     = 400;           // mit voller Wucht gegraetscht
+const FOUL_STRAFE    = 3;             // ab dem wievielten Foul es fuer den Taeter Gelb gibt
+const FK_ABSTAND     = 95;            // Mauerabstand beim Freistoss
+const FK_NOTBREMSE   = 430;           // ab dieser Torentfernung zaehlt es als klare Chance
 
 const HALF_LENGTH = 120;              // Sekunden pro Halbzeit (5 gegen 5)
 const HALF_LENGTH_1V1 = 60;           // im Duell geht es schneller
@@ -198,6 +212,8 @@ const codeAnz   = document.getElementById("codeAnzeige");
 const spListe   = document.getElementById("spielerListe");
 const dotLinks  = document.getElementById("dotLinks");
 const dotRechts = document.getElementById("dotRechts");
+const kartenLi  = document.getElementById("kartenLinks");
+const kartenRe  = document.getElementById("kartenRechts");
 
 /* ------------------------- Eingabe ------------------------- */
 const keys = new Set();
@@ -307,7 +323,8 @@ function makePlayer(team, spec, id){
     x, y: spec.y, vx: 0, vy: 0,
     dx: team === 0 ? 1 : -1, dy: 0,   // Blickrichtung
     stun: 0, slide: 0, slideCd: 0,
-    stamina: 1, kickCd: 0, sprint: false, dive: 0
+    stamina: 1, kickCd: 0, sprint: false, dive: 0,
+    yellow: 0, off: false, fouls: 0        // Verwarnung, Platzverweis, Foulkonto
   };
 }
 
@@ -324,7 +341,8 @@ function newMatch(){
     score: [0,0], time: 0, period: 1,
     running: false, over: false, paused: false,
     freeze: 0, msgCode: 0, messageT: 0,
-    pendingKickoff: null, grace: 0, kickTeam: 0,
+    pendingKickoff: null, pendingFK: null, grace: 0, kickTeam: 0,
+    cardsY: [0,0], cardsR: [0,0],
     seats: [], inp: {},
     mode: settings.mode, diff: settings.diff,
     halfLen: settings.mode === "1v1" ? HALF_LENGTH_1V1 : HALF_LENGTH,
@@ -345,7 +363,7 @@ function setupSeats(){
   state.inp = {};
   const belegt = new Set();
   for (const s of net.seats){
-    const frei = players.filter(p => p.team === s.team && p.role !== "GK" && !belegt.has(p.id))
+    const frei = players.filter(p => p.team === s.team && !p.off && p.role !== "GK" && !belegt.has(p.id))
                         .sort((a,b) => ROLLEN_RANG[a.role] - ROLLEN_RANG[b.role]);
     if (!frei.length) continue;                       // kein Platz mehr -> Zuschauer
     belegt.add(frei[0].id);
@@ -360,7 +378,7 @@ const meinSpieler  = () => { const s = meinSitz(); return s ? players[s.ctrl] : 
 
 // Ballfuehrenden automatisch uebernehmen – der raeumlich naechste Sitz bekommt ihn
 function giveControl(p){
-  if (!p || p.role === "GK" || seatOfPlayer(p)) return;
+  if (!p || p.off || p.role === "GK" || seatOfPlayer(p)) return;
   const meine = state.seats.filter(s => s.team === p.team);
   if (!meine.length) return;
   let best = meine[0], bd = 1e9;
@@ -374,6 +392,7 @@ function giveControl(p){
 
 function kickoff(startTeam){
   for (const p of players){
+    if (p.off){ p.x = p.y = -999; p.vx = p.vy = 0; continue; }   // vom Platz gestellt
     p.x = p.hx; p.y = p.hy; p.vx = p.vy = 0;
     p.stun = 0; p.slide = 0; p.slideCd = 0; p.kickCd = 0; p.dive = 0;
     p.stamina = Math.min(1, p.stamina + .35);
@@ -386,11 +405,142 @@ function kickoff(startTeam){
   state.kickTeam = startTeam;
 
   // Anstoss: Mittelfeldspieler des startenden Teams bekommt den Ball
-  const starter = players.find(p => p.team === startTeam && p.role === "MID")
-              || players.find(p => p.team === startTeam && p.role !== "GK");
+  const starter = players.find(p => p.team === startTeam && !p.off && p.role === "MID")
+              || players.find(p => p.team === startTeam && !p.off && p.role !== "GK")
+              || players.find(p => p.team === startTeam && !p.off);
+  if (!starter) return;                   // theoretisch nie: ein Mann bleibt immer uebrig
   starter.x = W/2 - (startTeam === 0 ? 34 : -34); starter.y = H/2;
   ball.owner = starter;
   giveControl(starter);
+}
+
+/* ---------------------- Schiedsrichter ---------------------- */
+const aufDemPlatz = t => players.filter(p => p.team === t && !p.off).length;
+
+// Klare Torchance vereitelt? Kein Verteidiger mehr zwischen Opfer und Tor.
+// Im 1 gegen 1 gibt es nur einen Verteidiger – dort waere jedes Foul eine Notbremse.
+function notbremse(opfer, taeter){
+  if (state.mode === "1v1") return false;
+  const gx = targetGoalX(opfer.team);
+  if (Math.abs(gx - opfer.x) > FK_NOTBREMSE) return false;
+  for (const o of players){
+    if (o.off || o.team === opfer.team || o.role === "GK" || o === taeter) continue;
+    if (Math.abs(gx - o.x) < Math.abs(gx - opfer.x)) return false;
+  }
+  return true;
+}
+
+function platzverweis(p){
+  p.off = true;
+  p.slide = 0; p.stun = 0; p.vx = p.vy = 0;
+  p.x = p.y = -999;
+  if (ball.owner === p) ball.owner = null;
+  if (ball.lastOwner === p) ball.lastOwner = null;
+
+  // Torwart vom Platz: der hinterste Mitspieler zieht das Trikot an
+  if (p.role === "GK"){
+    const ersatz = players.filter(q => q.team === p.team && !q.off)
+      .sort((a,b) => Math.abs(a.x - ownGoalX(p.team)) - Math.abs(b.x - ownGoalX(p.team)))[0];
+    if (ersatz){ ersatz.role = "GK"; ersatz.hx = p.hx; ersatz.hy = p.hy; ersatz.dive = 0; }
+  }
+  // Wer ihn gesteuert hat, bekommt sofort einen anderen Spieler
+  for (const s of state.seats){
+    if (s.ctrl !== p.id) continue;
+    const frei = players.filter(q => q.team === s.team && !q.off)
+                        .sort((a,b) => dist(a, ball) - dist(b, ball));
+    if (frei.length){ s.ctrl = frei[0].id; s.charge = 0; s.charging = false; }
+  }
+}
+
+// Gibt den Meldungscode zurueck: 6/7 Gelb, 8/9 Rot, 10/11 Gelb-Rot, 4/5 nur Freistoss
+function karteGeben(taeter, opfer, rot){
+  const zweite = !!taeter.yellow;        // schon verwarnt -> die naechste Gelbe ist Gelb-Rot
+  // Eine Mannschaft wird nie unter einen Spieler dezimiert
+  if ((rot || zweite) && aufDemPlatz(taeter.team) > 1){
+    state.cardsR[taeter.team]++;
+    platzverweis(taeter);
+    return (rot ? 8 : 10) + taeter.team;
+  }
+  if (!zweite){
+    taeter.yellow = 1;
+    state.cardsY[taeter.team]++;
+    return 6 + taeter.team;
+  }
+  return 4 + opfer.team;                 // schon verwarnt, darf aber nicht runter
+}
+
+function pfiff(taeter, opfer, code, dauer){
+  state.freeze = dauer;
+  state.msgCode = code;
+  state.messageT = dauer;
+  state.pendingKickoff = null;
+  state.pendingFK = { team: opfer.team, x: opfer.x, y: opfer.y };
+  ball.owner = null; ball.vx = ball.vy = ball.vz = 0; ball.lock = 0;
+  opfer.stun = Math.max(opfer.stun, .6);
+  taeter.slide = 0; taeter.vx *= .2; taeter.vy *= .2;
+  sfxWhistle();
+  updateHud();
+}
+
+// Nach jedem Graetschen-Treffer: sauber, Foul, Gelb oder Rot?
+function pruefeFoul(taeter, opfer, hatteBall){
+  const ballNah  = dist(taeter, ball);
+  const tempo    = Math.hypot(taeter.vx, taeter.vy);
+  const wegX = opfer.x - taeter.x, wegY = opfer.y - taeter.y;
+  const vonHinten = (opfer.dx * wegX + opfer.dy * wegY) > 8 && Math.hypot(opfer.vx, opfer.vy) > 40;
+
+  if (ballNah < FOUL_BALL_NAH && !vonHinten) return false;      // saubere Graetsche
+
+  let schwere = 0;
+  if (ballNah > FOUL_BALL_WEIT) schwere++;      // gar keine Chance, den Ball zu spielen
+  if (vonHinten)                schwere++;      // von hinten gegen die Beine
+  if (tempo > FOUL_TEMPO)       schwere++;      // mit vollem Tempo hinein
+  if (!hatteBall && ballNah > FOUL_BALL_NAH) schwere++;         // Gegner ohne Ball umgerannt
+
+  taeter.fouls++;
+  const notbrems = hatteBall && notbremse(opfer, taeter);
+
+  let code;
+  if (schwere >= 3 || notbrems)                        code = karteGeben(taeter, opfer, true);
+  else if (schwere >= 2 || taeter.fouls >= FOUL_STRAFE) code = karteGeben(taeter, opfer, false);
+  else                                                 code = 4 + opfer.team;
+
+  pfiff(taeter, opfer, code, code < 6 ? 1.4 : code < 8 ? 2.2 : 2.8);
+  return true;
+}
+
+// Freistoss: Ball an den Tatort, Gegner auf Abstand, der naechste Mitspieler legt sich den Ball zurecht
+function freistoss(team, x, y){
+  const bx = clamp(x, PAD + 26, W - PAD - 26), by = clamp(y, PAD + 26, H - PAD - 26);
+  ball.x = bx; ball.y = by;
+  ball.vx = ball.vy = ball.vz = 0; ball.z = 0;
+  ball.owner = null; ball.lastOwner = null; ball.lock = 0;
+
+  for (const p of players){
+    if (p.off) continue;
+    p.vx = p.vy = 0; p.stun = 0; p.slide = 0; p.slideCd = 0; p.kickCd = 0; p.dive = 0;
+    if (p.team === team) continue;
+    if (dist(p, ball) >= FK_ABSTAND) continue;
+    let ex = p.x - bx, ey = p.y - by;
+    if (!ex && !ey){ ex = rnd(-1, 1); ey = rnd(-1, 1); }
+    const [nx, ny] = norm(ex, ey);
+    p.x = clamp(bx + nx * FK_ABSTAND, PAD + P_R, W - PAD - P_R);
+    p.y = clamp(by + ny * FK_ABSTAND, PAD + P_R, H - PAD - P_R);
+  }
+
+  const schuetze = players.filter(p => p.team === team && !p.off && p.role !== "GK")
+                          .sort((a,b) => dist(a, ball) - dist(b, ball))[0]
+                || players.find(p => p.team === team && !p.off);
+  if (schuetze){
+    schuetze.x = clamp(bx + (team === 0 ? -20 : 20), PAD + P_R, W - PAD - P_R);
+    schuetze.y = by;
+    schuetze.dx = team === 0 ? 1 : -1; schuetze.dy = 0;
+    ball.owner = schuetze;
+    giveControl(schuetze);
+  }
+  for (const s of state.seats){ s.charge = 0; s.charging = false; }
+  state.grace = 1.0;             // der Gegner haelt kurz Abstand
+  state.kickTeam = team;
 }
 
 /* --------------------- Tore & Zielpunkte ------------------- */
@@ -410,7 +560,7 @@ function releaseBall(power, dirx, diry, lift, shooter){
 
 function shoot(p, power01){
   const goalX = targetGoalX(p.team);
-  const gk = players.find(q => q.team !== p.team && q.role === "GK");
+  const gk = players.find(q => q.team !== p.team && !q.off && q.role === "GK");
 
   // Zielpunkt: eine Torecke – in Blickrichtung, sonst weg vom Torwart
   const side = p.dy > .3 ? 1 : p.dy < -.3 ? -1 : (gk && gk.y > H/2 ? -1 : 1);
@@ -435,7 +585,7 @@ function shoot(p, power01){
 }
 
 function pass(p){
-  const mates = players.filter(m => m.team === p.team && m !== p && m.role !== "GK");
+  const mates = players.filter(m => m.team === p.team && !m.off && m !== p && m.role !== "GK");
   const goalX = targetGoalX(p.team);
   let best = null, bestScore = -1e9;
   for (const m of mates){
@@ -450,7 +600,7 @@ function pass(p){
   }
   if (!best && p.role !== "GK"){
     // Kein Feldspieler frei – im 1 gegen 1 bleibt der eigene Torwart
-    const gk = players.find(m => m.team === p.team && m.role === "GK");
+    const gk = players.find(m => m.team === p.team && !m.off && m.role === "GK");
     if (gk && dist(p, gk) > 90 && dist(p, gk) < 460) best = gk;
   }
   if (!best) { shoot(p, .45); return; }
@@ -503,7 +653,7 @@ function laneBlocked(p, goal){
 function closestToBall(team){
   let best = null, bd = 1e9;
   for (const p of players){
-    if (p.team !== team || p.role === "GK") continue;
+    if (p.off || p.team !== team || p.role === "GK") continue;
     const d = dist(p, ball);
     if (d < bd){ bd = d; best = p; }
   }
@@ -556,7 +706,7 @@ function gkLogic(p, dt){
 
   // Ball abwehren / abschlagen
   if (ball.owner === p){
-    const mates = players.filter(m => m.team === p.team && m.role !== "GK")
+    const mates = players.filter(m => m.team === p.team && !m.off && m.role !== "GK")
                          .sort((a,b) => dist(p,a) - dist(p,b));
     const mate = mates[1] || mates[0] || null;
     const tgt = mate || { x: p.team === 0 ? W*.7 : W*.3, y: rnd(120, H-120) };
@@ -626,12 +776,14 @@ function aiPlayer(p, dt){
     }
     const [ax, ay] = norm(tx - p.x, ty - p.y);
     const d = dist(p, ball);
-    if (d < 46 && ball.owner && ball.owner.team !== p.team && p.slideCd <= 0
-        && Math.random() < .035 * mod(p, "aiTackle")) startSlide(p);
+    // Mit Gelb im Ruecken geht die KI deutlich vorsichtiger in den Zweikampf
+    const wagnis = (p.yellow ? .3 : 1) * mod(p, "aiTackle");
+    if (d < 46 && ball.owner && ball.owner.team !== p.team && p.slideCd <= 0 && state.grace <= 0
+        && Math.random() < .035 * wagnis) startSlide(p);
     movePlayer(p, ax, ay, 214 * mod(p, "aiSpeed"), dt);
   } else {
     // Gegenspieler decken
-    const opp = players.filter(o => o.team !== p.team && o.role !== "GK" && o !== ball.owner)
+    const opp = players.filter(o => !o.off && o.team !== p.team && o.role !== "GK" && o !== ball.owner)
                        .sort((a,b) => dist(p,a) - dist(p,b))[0];
     let [tx, ty] = homeTarget(p);
     if (opp && dist(p, opp) < 300){
@@ -648,7 +800,7 @@ function aiPlayer(p, dt){
 /* --------------------- Spielerwechsel ---------------------- */
 function switchPlayer(seat){
   const cur = players[seat.ctrl];
-  const frei = p => p.team === seat.team && p !== cur && !seatOfPlayer(p);
+  const frei = p => p.team === seat.team && !p.off && p !== cur && !seatOfPlayer(p);
   let mates = players.filter(p => frei(p) && p.role !== "GK");
   // Im 1 gegen 1 gibt es nur einen Feldspieler – dann auf den Torwart wechseln
   if (!mates.length) mates = players.filter(frei);
@@ -746,7 +898,7 @@ function ballPickup(dt){
   const hard = speed > 415;                 // scharf geschossener Ball
   let best = null, bd = 1e9;
   for (const p of players){
-    if (p.kickCd > 0 || p.stun > 0) continue;
+    if (p.off || p.kickCd > 0 || p.stun > 0) continue;
     if (ball.lock > 0 && p === ball.lastOwner) continue;
     const reach = p.slide > 0 ? 34 : (p.role === "GK" ? gkReachOf(p) : (hard ? 16 : 25));
     const d = dist(p, ball);
@@ -774,11 +926,12 @@ function ballPickup(dt){
 
 function tackles(dt){
   for (const p of players){
-    if (p.slide <= 0) continue;
+    if (p.off || p.slide <= 0) continue;
     for (const o of players){
-      if (o.team === p.team || o.stun > 0) continue;
+      if (o.off || o.team === p.team || o.stun > 0) continue;
       if (dist(p, o) < P_R * 2 + 3){
-        if (ball.owner === o){
+        const hatteBall = ball.owner === o;
+        if (hatteBall){
           const [dx, dy] = norm(p.dx, p.dy);
           releaseBall(300, dx, dy, .6, p);
           ball.lastOwner = o;
@@ -787,6 +940,8 @@ function tackles(dt){
         o.stun = .75;
         o.vx = p.vx * .35; o.vy = p.vy * .35;
         p.slide = Math.min(p.slide, .1);
+        // Der Schiedsrichter schaut genau hin – ein Foul unterbricht das Spiel sofort
+        if (pruefeFoul(p, o, hatteBall)) return;
       }
     }
   }
@@ -796,6 +951,7 @@ function separate(){
   for (let i = 0; i < players.length; i++){
     for (let j = i+1; j < players.length; j++){
       const a = players[i], b = players[j];
+      if (a.off || b.off) continue;
       const dx = b.x - a.x, dy = b.y - a.y;
       const d = Math.hypot(dx, dy) || .01;
       const min = P_R * 2;
@@ -815,7 +971,7 @@ function pressureSteal(dt){
   const o = ball.owner;
   if (o.role === "GK") return;
   for (const p of players){
-    if (p.team === o.team || p.stun > 0 || p.kickCd > 0) continue;
+    if (p.off || p.team === o.team || p.stun > 0 || p.kickCd > 0) continue;
     const d = dist(p, o);
     if (d < 30){
       const protection = o.sprint ? .45 : 1;           // A = enge Ballfuehrung schuetzt den Ball
@@ -845,10 +1001,25 @@ function scoreGoal(team){
   ball.owner = null; ball.vx = ball.vy = ball.vz = 0;
 }
 
+function kartenAnzeige(el, team){
+  el.textContent = "";
+  const paare = [["g", state.cardsY[team]], ["r", state.cardsR[team]]];
+  for (const [art, n] of paare){
+    if (!n) continue;
+    const k = document.createElement("span");
+    k.className = "karte " + art;
+    k.textContent = n > 1 ? String(n) : "";
+    k.title = (art === "g" ? "Gelbe Karten: " : "Rote Karten: ") + n;
+    el.appendChild(k);
+  }
+}
+
 function updateHud(){
   const sitz = meinSitz();
   const mt = sitz ? sitz.team : 0;
   scoreEl.textContent = state.score[mt] + " : " + state.score[1-mt];
+  kartenAnzeige(kartenLi, mt);
+  kartenAnzeige(kartenRe, 1-mt);
   dotLinks.className  = "dot " + (mt === 0 ? "home" : "away");
   dotRechts.className = "dot " + (mt === 0 ? "away" : "home");
   const t = Math.floor(state.time) + (state.period - 1) * state.halfLen;
@@ -885,9 +1056,14 @@ function step(dt){
   if (state.freeze > 0){
     state.freeze -= dt;
     state.messageT = Math.max(0, state.messageT - dt);
-    if (state.freeze <= 0 && state.pendingKickoff !== null && !state.over){
-      kickoff(state.pendingKickoff);
-      state.pendingKickoff = null;
+    if (state.freeze <= 0 && !state.over){
+      if (state.pendingKickoff !== null){
+        kickoff(state.pendingKickoff);
+        state.pendingKickoff = null;
+      } else if (state.pendingFK){
+        freistoss(state.pendingFK.team, state.pendingFK.x, state.pendingFK.y);
+        state.pendingFK = null;
+      }
     }
     return;
   }
@@ -902,6 +1078,7 @@ function step(dt){
   if (state.time >= state.halfLen){ endHalf(); return; }
 
   for (const p of players){
+    if (p.off) continue;                       // steht unter der Dusche
     p.kickCd  = Math.max(0, p.kickCd - dt);
     p.slideCd = Math.max(0, p.slideCd - dt);
 
@@ -925,6 +1102,7 @@ function step(dt){
 
   separate();
   tackles();
+  if (state.freeze > 0) return;                // gerade gepfiffen – der Rest wartet
   pressureSteal(dt);
   updateBall(dt);
   ballPickup(dt);
@@ -1048,6 +1226,14 @@ function drawPlayer(p){
   ctx.textAlign = "center"; ctx.textBaseline = "middle";
   ctx.fillText(p.num, p.x, p.y - .5);
 
+  // Verwarnt: kleine gelbe Karte an der Schulter
+  if (p.yellow){
+    ctx.fillStyle = "rgba(0,0,0,.5)";
+    ctx.fillRect(p.x + P_R - 3, p.y - P_R - 9, 8, 11);
+    ctx.fillStyle = "#ffd166";
+    ctx.fillRect(p.x + P_R - 4, p.y - P_R - 10, 8, 11);
+  }
+
   // Ausdauerbalken beim aktiven Spieler
   if (isActive && p.stamina < .999){
     ctx.fillStyle = "rgba(0,0,0,.45)";
@@ -1090,28 +1276,74 @@ function drawPowerBar(){
 }
 
 // Jeder sieht die Meldung aus Sicht seiner eigenen Mannschaft
-function meldungText(){
+function meldung(){
   const c = state.msgCode;
-  if (c === 3) return "HALBZEIT";
-  if (c !== 1 && c !== 2) return "";
   const sitz = meinSitz();
-  const meinTeam = sitz ? sitz.team : 0;
-  return (c - 1) === meinTeam ? "TOOOR!" : "GEGENTOR";
+  const mein = sitz ? sitz.team : 0;
+
+  if (c === 3) return { text:"HALBZEIT", farbe:"#ffd166" };
+  if (c === 1 || c === 2)
+    return (c - 1) === mein ? { text:"TOOOR!",   farbe:"#ffd166" }
+                            : { text:"GEGENTOR", farbe:"#ef4d4d" };
+  if (c === 4 || c === 5){
+    const fuer = c - 4;                       // wer den Freistoss bekommt
+    return fuer === mein ? { text:"FREISTOSS", farbe:"#e8eefc", sub:"Foul am eigenen Mann" }
+                         : { text:"FOUL",      farbe:"#e8eefc", sub:"Freistoss fuer den Gegner" };
+  }
+  if (c >= 6 && c <= 11){
+    const team = (c - 6) % 2;                 // wessen Spieler die Karte sieht
+    const art  = c < 8 ? "gelb" : c < 10 ? "rot" : "gelbrot";
+    return {
+      text: art === "gelb" ? "GELBE KARTE" : art === "rot" ? "ROTE KARTE" : "GELB-ROT",
+      farbe: art === "gelb" ? "#ffd166" : "#ef4d4d",
+      sub: team === mein ? "gegen dein Team" : "gegen den Gegner",
+      karte: art
+    };
+  }
+  return null;
+}
+
+// Die Karte, die der Schiedsrichter hochhaelt
+function drawKarte(cx, cy, art){
+  const w = 44, h = 62, r = 6;
+  const blatt = (dx, dy, farbe) => {
+    ctx.fillStyle = farbe;
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(dx - w/2, dy - h/2, w, h, r);
+    else ctx.rect(dx - w/2, dy - h/2, w, h);
+    ctx.fill();
+    ctx.strokeStyle = "rgba(0,0,0,.35)"; ctx.lineWidth = 2; ctx.stroke();
+  };
+  ctx.save();
+  ctx.translate(cx, cy); ctx.rotate(-.16);
+  ctx.shadowColor = "rgba(0,0,0,.55)"; ctx.shadowBlur = 14; ctx.shadowOffsetY = 6;
+  if (art === "gelbrot"){ blatt(-9, 5, "#ffd166"); blatt(9, -5, "#ef4d4d"); }
+  else blatt(0, 0, art === "gelb" ? "#ffd166" : "#ef4d4d");
+  ctx.restore();
 }
 
 function drawMessage(){
   if (state.messageT <= 0) return;
-  const text = meldungText();
-  if (!text) return;
+  const m = meldung();
+  if (!m) return;
   const a = Math.min(1, state.messageT);
+  const y = m.karte ? H/2 + 28 : H/2 - 20;
   ctx.save();
   ctx.globalAlpha = a;
   ctx.textAlign = "center"; ctx.textBaseline = "middle";
-  ctx.font = "bold 76px Segoe UI, sans-serif";
+  if (m.karte) drawKarte(W/2, H/2 - 74, m.karte);
+  ctx.font = "bold " + (m.karte ? 54 : 76) + "px Segoe UI, sans-serif";
   ctx.lineWidth = 8; ctx.strokeStyle = "rgba(0,0,0,.6)";
-  ctx.strokeText(text, W/2, H/2 - 20);
-  ctx.fillStyle = text === "GEGENTOR" ? "#ef4d4d" : "#ffd166";
-  ctx.fillText(text, W/2, H/2 - 20);
+  ctx.strokeText(m.text, W/2, y);
+  ctx.fillStyle = m.farbe;
+  ctx.fillText(m.text, W/2, y);
+  if (m.sub){
+    ctx.font = "600 18px Segoe UI, sans-serif";
+    ctx.lineWidth = 5;
+    ctx.strokeText(m.sub, W/2, y + 40);
+    ctx.fillStyle = "#c3d2ee";
+    ctx.fillText(m.sub, W/2, y + 40);
+  }
   ctx.restore();
 }
 
@@ -1133,7 +1365,7 @@ function render(){
     ctx.translate(rnd(-state.shake, state.shake), rnd(-state.shake, state.shake));
   }
   drawPitch();
-  const sorted = players.slice().sort((a,b) => a.y - b.y);
+  const sorted = players.filter(p => !p.off).sort((a,b) => a.y - b.y);
   for (const p of sorted) drawPlayer(p);
   drawBall();
   drawPowerBar();
@@ -1229,7 +1461,7 @@ function synchronisiereSitze(){
   const belegt = new Set(state.seats.map(s => s.ctrl));
   for (const n of net.seats){
     if (state.seats.some(s => s.id === n.id)) continue;
-    const frei = players.filter(p => p.team === n.team && p.role !== "GK" && !belegt.has(p.id))
+    const frei = players.filter(p => p.team === n.team && !p.off && p.role !== "GK" && !belegt.has(p.id))
                         .sort((a,b) => ROLLEN_RANG[a.role] - ROLLEN_RANG[b.role]);
     if (!frei.length) continue;                        // kein Platz -> Zuschauer
     belegt.add(frei[0].id);
@@ -1284,11 +1516,13 @@ function empfange(m){
 function baueStand(){
   const pl = [];
   for (const p of players)
-    pl.push(r1(p.x), r1(p.y), r2(p.dx), r2(p.dy), (p.stun > 0 ? 1 : 0) | (p.slide > 0 ? 2 : 0));
+    pl.push(r1(p.x), r1(p.y), r2(p.dx), r2(p.dy),
+            (p.stun > 0 ? 1 : 0) | (p.slide > 0 ? 2 : 0) | (p.yellow ? 4 : 0) | (p.off ? 8 : 0));
   return { t:"stand", n:++net.seq, pl,
     bl:[r1(ball.x), r1(ball.y), r2(ball.z), ball.owner ? ball.owner.id : -1],
     sc:state.score.slice(), tm:r1(state.time), pe:state.period, hl:state.halfLen,
     fz:r2(state.freeze), mc:state.msgCode, mt:r2(state.messageT), ov:state.over ? 1 : 0,
+    ky:state.cardsY.slice(), kr:state.cardsR.slice(),
     se:state.seats.map(s => [s.id, s.ctrl, r2(s.charge), s.charging ? 1 : 0]) };
 }
 
@@ -1301,6 +1535,8 @@ function wendeStandAn(m){
   const vorher = state.msgCode;
   state.score = m.sc; state.time = m.tm; state.period = m.pe; state.halfLen = m.hl;
   state.freeze = m.fz; state.msgCode = m.mc; state.messageT = m.mt; state.over = !!m.ov;
+  if (m.ky) state.cardsY = m.ky;
+  if (m.kr) state.cardsR = m.kr;
 
   for (const [id, ctrl, charge, charging] of m.se){
     let sitz = state.seats.find(x => x.id === id);
@@ -1316,6 +1552,7 @@ function wendeStandAn(m){
   const nochDa = new Set(m.se.map(e => e[0]));
   state.seats = state.seats.filter(s => nochDa.has(s.id));
   if (m.mc !== vorher && (m.mc === 1 || m.mc === 2)){ sfxGoal(); state.shake = 14; }
+  if (m.mc !== vorher && m.mc >= 4 && m.mc <= 11) sfxWhistle();     // Pfiff des Schiedsrichters
   updateHud();
 }
 
@@ -1329,8 +1566,10 @@ function glaetteZumStand(dt){
     p.x += (z.pl[o]   - p.x) * k;
     p.y += (z.pl[o+1] - p.y) * k;
     p.dx = z.pl[o+2]; p.dy = z.pl[o+3];
-    p.stun  = (z.pl[o+4] & 1) ? .1 : 0;
-    p.slide = (z.pl[o+4] & 2) ? .1 : 0;
+    p.stun   = (z.pl[o+4] & 1) ? .1 : 0;
+    p.slide  = (z.pl[o+4] & 2) ? .1 : 0;
+    p.yellow = (z.pl[o+4] & 4) ? 1 : 0;
+    p.off    = !!(z.pl[o+4] & 8);
   }
   ball.x += (z.bl[0] - ball.x) * kb;
   ball.y += (z.bl[1] - ball.y) * kb;

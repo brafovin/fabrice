@@ -107,7 +107,7 @@ Stellungsspiel und Reaktionszeit seines Torwarts.
   Kostet Ausdauer (Balken unter dem aktiven Spieler), die sich im Gehen wieder auffüllt.
 - **Grätsche (B):** Kurzer Sprint-Tackle. Trifft sie, verliert der Gegner den Ball und
   liegt kurz am Boden. Danach ist der Grätschende ca. 1,2 s nicht erneut einsatzbereit —
-  ein Fehlversuch wird also bestraft.
+  ein Fehlversuch wird also bestraft. Und der Schiedsrichter schaut zu, siehe unten.
 - **Spielerwechsel (C):** Springt zum Mitspieler, der dem Ball am nächsten ist. Beim
   Ballgewinn wechselt die Steuerung automatisch auf den ballführenden Spieler.
 - **Torwart:** Läuft bei Gefahr aus dem Tor, hält Schüsse und schlägt den Ball
@@ -118,6 +118,38 @@ Stellungsspiel und Reaktionszeit seines Torwarts.
   einer kurzen Reaktionszeit — deshalb sind platzierte Schüsse in die Ecke wirksam.
 - **Spielzeit:** Zwei Halbzeiten (Länge je nach Modus). Banden an den Seiten (Futsal-Stil),
   also kein Einwurf — der Ball bleibt im Spiel.
+
+## Gelbe und rote Karten
+
+Jede Grätsche wird bewertet: Wer den Ball trifft und von vorn kommt, spielt sauber weiter.
+Alles andere pfeift der Schiedsrichter ab.
+
+| Wie hart? | Folge |
+|---|---|
+| Ball verfehlt, aber nur leichter Kontakt | Freistoß |
+| Zwei von drei: von hinten, mit vollem Tempo, weit weg vom Ball | **Gelbe Karte** |
+| Alle drei — oder der Gegner ohne Ball umgerannt | **Rote Karte** |
+| Notbremse: letzter Mann stoppt einen freien Weg aufs Tor (nur 5 gegen 5) | **Rote Karte** |
+| Drittes Foul desselben Spielers | **Gelbe Karte** |
+| Zweite Verwarnung | **Gelb-Rot** |
+
+Ein verwarnter Spieler trägt eine kleine gelbe Karte an der Schulter, die Zähler beider
+Mannschaften stehen oben in der Anzeige. Wer Rot sieht, ist raus — seine Mannschaft spielt
+den Rest der Partie in Unterzahl, und die KI übernimmt seine Position nicht mehr. Karten
+gelten über die Halbzeit hinweg.
+
+Ein paar Regeln machen das Ganze spielbar statt frustrierend:
+
+- Eine Mannschaft wird **nie unter einen Spieler** dezimiert. Stünde sonst niemand mehr auf
+  dem Feld, bleibt es beim Freistoß.
+- Fliegt der **Torwart** vom Platz, geht der hinterste Feldspieler ins Tor.
+- Steuerst du gerade den Spieler, der Rot sieht, springt die Steuerung sofort auf den
+  Mitspieler, der dem Ball am nächsten ist.
+- Die **KI geht mit Gelb im Rücken deutlich vorsichtiger** in den Zweikampf.
+- Im **1 gegen 1** gibt es keine Notbremse — dort ist jeder Verteidiger der letzte Mann.
+
+Nach jedem Pfiff gibt es einen **Freistoß**: Der Ball liegt am Tatort, der nächste Mitspieler
+der gefoulten Mannschaft legt ihn sich zurecht, und der Gegner muss den Mauerabstand halten.
 
 ## Aufstellung
 
@@ -139,3 +171,7 @@ Konstanten zum Schrauben stehen oben im `<script>`-Block: `HALF_LENGTH` und
 `HALF_LENGTH_1V1` (Halbzeitlängen), `GOAL_HALF` (Torbreite), `CROSSBAR` (Lattenhöhe),
 `P_R`/`B_R` (Spieler- und Ballradius). Die komplette Balance steckt in der Tabelle
 `DIFFS` sowie in `GK_DIVE`, `GK_1V1_REACH`, `GK_1V1_SAVE`, `GOAL_SIDE` und `LANE_W`.
+
+Wie streng der Schiedsrichter ist, hängt an `FOUL_BALL_NAH` (ab hier gilt die Grätsche als
+sauber), `FOUL_BALL_WEIT`, `FOUL_TEMPO`, `FOUL_STRAFE` (das wievielte Foul Gelb gibt),
+`FK_ABSTAND` (Mauerabstand) und `FK_NOTBREMSE` (Torentfernung für die klare Chance).
