@@ -135,6 +135,7 @@
     <div class="opts">
       <div class="optrow"><span>Modus</span>
         <button class="opt" data-mode="1v1">1 gegen 1</button>
+        <button class="opt" data-mode="2v2">2 gegen 2</button>
         <button class="opt" data-mode="5v5">5 gegen 5</button>
       </div>
       <div class="optrow"><span>Schwierigkeit</span>
@@ -175,6 +176,7 @@ const P_R = 13;                       // Spielerradius
 const B_R = 8;                        // Ballradius
 
 const HALF_LENGTH = 120;              // Sekunden pro Halbzeit (5 gegen 5)
+const HALF_LENGTH_2V2 = 90;           // Doppel: etwas kuerzer als 5 gegen 5
 const HALF_LENGTH_1V1 = 60;           // im Duell geht es schneller
 const cv  = document.getElementById("game");
 const ctx = cv.getContext("2d");
@@ -287,6 +289,12 @@ const FORMATION_1V1 = [           // ein Feldspieler plus Torwart
   { role:"ATT", x: 420, y: H/2, num: 10 },
 ];
 
+const FORMATION_2V2 = [           // Doppel: ein Verteidiger, ein Stuermer, dazu der Torwart
+  { role:"GK",  x: 58,  y: H/2,      num: 1  },
+  { role:"DEF", x: 290, y: H/2-95,   num: 4  },
+  { role:"ATT", x: 580, y: H/2+95,   num: 10 },
+];
+
 const FORMATION = [               // Basisformation Team 0 (greift nach rechts an)
   { role:"GK",  x: 58,  y: H/2,      num: 1  },
   { role:"DEF", x: 250, y: H/2-135,  num: 4  },
@@ -294,6 +302,19 @@ const FORMATION = [               // Basisformation Team 0 (greift nach rechts a
   { role:"MID", x: 450, y: H/2,      num: 8  },
   { role:"ATT", x: 660, y: H/2,      num: 9  },
 ];
+
+/* Alles, was sich je Modus unterscheidet, steht hier an einer Stelle */
+const MODI = {
+  "1v1": { label:"1 vs 1", form: FORMATION_1V1, halfLen: HALF_LENGTH_1V1,
+           text:"1 gegen 1: du und dein Torwart gegen einen Gegner und seinen Keeper. Mit C wechselst du zwischen Feldspieler und Torwart." },
+  "2v2": { label:"2 vs 2", form: FORMATION_2V2, halfLen: HALF_LENGTH_2V2,
+           text:"2 gegen 2: Verteidiger, Stürmer und Torwart je Seite. Zu zweit in einem Raum steuert ihr beide Feldspieler – sonst übernimmt die KI den zweiten." },
+  "5v5": { label:"5 vs 5", form: FORMATION, halfLen: HALF_LENGTH,
+           text:"5 gegen 5: steuere dein Team, halte den Ball und triff ins Tor. Bewegung mit den Pfeiltasten." },
+};
+const modusInfo = m => MODI[m] || MODI["1v1"];
+// Modus vom Netz uebernehmen – ein unbekannter Name faellt auf 1 gegen 1 zurueck
+const setzeModus = m => { settings.mode = MODI[m] ? m : "1v1"; };
 
 let players = [];
 let ball = null;
@@ -314,7 +335,7 @@ function makePlayer(team, spec, id){
 function newMatch(){
   players = [];
   let id = 0;
-  const form = settings.mode === "1v1" ? FORMATION_1V1 : FORMATION;
+  const form = modusInfo(settings.mode).form;
   for (const s of form) players.push(makePlayer(0, s, id++));
   for (const s of form) players.push(makePlayer(1, s, id++));
 
@@ -327,7 +348,7 @@ function newMatch(){
     pendingKickoff: null, grace: 0, kickTeam: 0,
     seats: [], inp: {},
     mode: settings.mode, diff: settings.diff,
-    halfLen: settings.mode === "1v1" ? HALF_LENGTH_1V1 : HALF_LENGTH,
+    halfLen: modusInfo(settings.mode).halfLen,
     shake: 0, trail: []
   };
   setupSeats();
@@ -387,6 +408,7 @@ function kickoff(startTeam){
 
   // Anstoss: Mittelfeldspieler des startenden Teams bekommt den Ball
   const starter = players.find(p => p.team === startTeam && p.role === "MID")
+              || players.find(p => p.team === startTeam && p.role === "ATT")
               || players.find(p => p.team === startTeam && p.role !== "GK");
   starter.x = W/2 - (startTeam === 0 ? 34 : -34); starter.y = H/2;
   ball.owner = starter;
@@ -856,8 +878,10 @@ function updateHud(){
   const ss = String(Math.floor(t%60)).padStart(2,"0");
   clockEl.textContent = mm + ":" + ss;
   periodEl.textContent = state.over ? "Abpfiff" : state.period + ". Halbzeit";
-  chipMode.textContent = state.mode === "1v1" ? "1 vs 1" : "5 vs 5";
-  chipDiff.textContent = DIFFS[state.diff].name;
+  // Laeuft ein Spiel, zaehlt dessen Modus; sonst der im Menue gewaehlte
+  const lauf = state.running && !state.over;
+  chipMode.textContent = modusInfo(lauf ? state.mode : settings.mode).label;
+  chipDiff.textContent = DIFFS[lauf ? state.diff : settings.diff].name;
 }
 
 function endHalf(){
@@ -1243,7 +1267,7 @@ function empfange(m){
     case "beigetreten":
       net.inRoom = true; net.myId = m.id; net.host = m.host; net.code = m.code;
       net.seats = m.sitze;
-      settings.mode = m.modus; settings.stufe = m.stufe; settings.diff = m.stufe;
+      setzeModus(m.modus); settings.stufe = m.stufe; settings.diff = m.stufe;
       lobbyStart.hidden = true; lobbyRaum.hidden = false;
       codeAnz.textContent = m.code;
       newMatch();
@@ -1262,11 +1286,11 @@ function empfange(m){
       zeichneSpielerListe(); paintOptions();
       break;
     case "aufstellung":
-      settings.mode = m.modus; settings.diff = m.stufe; paintOptions();
+      setzeModus(m.modus); settings.diff = m.stufe; paintOptions();
       break;
     case "start":
       net.seats = m.sitze;
-      settings.mode = m.modus; settings.diff = m.stufe;
+      setzeModus(m.modus); settings.diff = m.stufe;
       newMatch();
       state.running = true; state.paused = false;
       overlay.classList.add("hidden"); resumeBtn.hidden = true;
@@ -1447,7 +1471,7 @@ function paintOptions(){
     b.classList.toggle("active", b.dataset.mode === settings.mode);
   for (const b of document.querySelectorAll("[data-diff]"))
     b.classList.toggle("active", b.dataset.diff === settings.diff);
-  chipMode.textContent = settings.mode === "1v1" ? "1 vs 1" : "5 vs 5";
+  chipMode.textContent = modusInfo(settings.mode).label;
   chipDiff.textContent = DIFFS[settings.diff].name;
   const gast = net.inRoom && !net.host;
   for (const b of document.querySelectorAll(".opt[data-mode], .opt[data-diff]")) b.disabled = gast;
@@ -1455,9 +1479,7 @@ function paintOptions(){
   startBtn.textContent = gast ? "WARTET AUF DEN GASTGEBER"
                               : (state && state.over ? "NEUES SPIEL" : "ANPFIFF");
   if (!state || !state.over){
-    ovText.textContent = settings.mode === "1v1"
-      ? "1 gegen 1: du und dein Torwart gegen einen Gegner und seinen Keeper. Mit C wechselst du zwischen Feldspieler und Torwart."
-      : "5 gegen 5: steuere dein Team, halte den Ball und triff ins Tor. Bewegung mit den Pfeiltasten.";
+    ovText.textContent = modusInfo(settings.mode).text;
   }
 }
 

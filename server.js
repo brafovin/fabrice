@@ -222,7 +222,7 @@ function neuerSpieler(conn){
       }
       case "aufstellung": {                           // Gastgeber waehlt Modus/Stufe
         if (!raum || raum.hostId !== conn.id) return;
-        raum.modus = msg.modus === "5v5" ? "5v5" : "1v1";
+        raum.modus = ["1v1","2v2","5v5"].includes(msg.modus) ? msg.modus : "1v1";
         raum.stufe = ["einfach","normal","schwer"].includes(msg.stufe) ? msg.stufe : "einfach";
         anAlle(raum, { t:"aufstellung", modus: raum.modus, stufe: raum.stufe }, conn.id);
         break;

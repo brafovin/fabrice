@@ -46,9 +46,10 @@ Ein anderer Port geht mit `PORT=8080 node server.js`.
 3. Deine Freunde öffnen dieselbe Adresse, geben ihren Namen und den Code ein und klicken **Beitreten**.
 4. Wenn alle da sind, drückst du (als Gastgeber) auf **Anpfiff**.
 
-Bis zu **vier Spieler**, höchstens zwei pro Mannschaft. Neue Spieler landen abwechselnd im
-blauen und roten Team; mit **Seite wechseln** kann jeder die Mannschaft tauschen, solange
-dort noch Platz ist. Alle nicht besetzten Positionen übernimmt die KI.
+Bis zu **vier Spieler**, höchstens zwei pro Mannschaft — zu viert passt **2 gegen 2** am
+besten, denn dort ist jeder Feldspieler von einem Menschen besetzt. Neue Spieler landen
+abwechselnd im blauen und roten Team; mit **Seite wechseln** kann jeder die Mannschaft
+tauschen, solange dort noch Platz ist. Alle nicht besetzten Positionen übernimmt die KI.
 
 ### Wer sitzt wo
 
@@ -84,6 +85,7 @@ Mit **Esc** kommst du auch mitten im Spiel wieder ins Menü.
 | Modus | Aufstellung | Spielzeit |
 |---|---|---|
 | **1 gegen 1** | Du und dein Torwart gegen einen Gegner und seinen Keeper. **C** wechselt zwischen Feldspieler und Torwart, **Enter** spielt zum eigenen Keeper zurück. | 2 × 60 s |
+| **2 gegen 2** | Verteidiger, Stürmer und Torwart pro Seite. Der Modus für zwei Freunde je Mannschaft: dann steuert ihr beide Feldspieler selbst. | 2 × 90 s |
 | **5 gegen 5** | Torwart, zwei Verteidiger, Mittelfeld, Sturm — pro Seite. | 2 × 120 s |
 
 Die Schwierigkeit verändert **nur den Gegner**, nie dein eigenes Team: Lauftempo,
@@ -122,9 +124,11 @@ Stellungsspiel und Reaktionszeit seines Torwarts.
 ## Aufstellung
 
 Im 5 gegen 5 spielen beide Teams 1-2-1-1: Torwart (gelb), zwei Verteidiger, ein
-Mittelfeldspieler, ein Stürmer. Die Formation verschiebt sich mit dem Ball — bei eigenem
-Ballbesitz rückt das Team auf, bei gegnerischem fällt es zurück. Im 1 gegen 1 bleiben pro
-Seite ein Feldspieler und ein Torwart.
+Mittelfeldspieler, ein Stürmer. Im 2 gegen 2 steht pro Seite ein Verteidiger links versetzt
+und ein Stürmer rechts versetzt vor dem Torwart — versetzt, damit sich immer eine
+Passlinie öffnet. Die Formation verschiebt sich mit dem Ball — bei eigenem Ballbesitz rückt
+das Team auf, bei gegnerischem fällt es zurück. Im 1 gegen 1 bleiben pro Seite ein
+Feldspieler und ein Torwart.
 
 ## Technik
 
@@ -135,7 +139,9 @@ mit Akkumulator, WebAudio für die Soundeffekte. Kein Framework, keine externen 
 geschriebene WebSocket-Implementierung (Handshake und Framing nach RFC 6455) — deshalb
 ganz ohne `npm install`.
 
-Konstanten zum Schrauben stehen oben im `<script>`-Block: `HALF_LENGTH` und
-`HALF_LENGTH_1V1` (Halbzeitlängen), `GOAL_HALF` (Torbreite), `CROSSBAR` (Lattenhöhe),
-`P_R`/`B_R` (Spieler- und Ballradius). Die komplette Balance steckt in der Tabelle
-`DIFFS` sowie in `GK_DIVE`, `GK_1V1_REACH`, `GK_1V1_SAVE`, `GOAL_SIDE` und `LANE_W`.
+Konstanten zum Schrauben stehen oben im `<script>`-Block: `HALF_LENGTH`, `HALF_LENGTH_2V2`
+und `HALF_LENGTH_1V1` (Halbzeitlängen), `GOAL_HALF` (Torbreite), `CROSSBAR` (Lattenhöhe),
+`P_R`/`B_R` (Spieler- und Ballradius). Was sich je Modus unterscheidet — Formation,
+Halbzeitlänge, Menütext — steht gebündelt in der Tabelle `MODI`; ein weiterer Modus ist dort
+ein Eintrag plus ein Knopf im Menü. Die komplette Balance steckt in der Tabelle `DIFFS`
+sowie in `GK_DIVE`, `GK_1V1_REACH`, `GK_1V1_SAVE`, `GOAL_SIDE` und `LANE_W`.
