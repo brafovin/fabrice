@@ -67,6 +67,23 @@
   .opt:hover{border-color:#3d5480;color:var(--text)}
   .opt.active{background:linear-gradient(180deg,#22406e,#1a3357);color:#fff;
     border-color:var(--accent);box-shadow:0 0 0 1px rgba(55,224,160,.35)}
+  #lobby{display:flex;flex-direction:column;gap:10px;align-items:center;width:min(94%,620px);
+    background:#0e1728;border:1px solid var(--line);border-radius:12px;padding:12px}
+  .lobbyzeile{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;align-items:center}
+  #lobby input{background:#101a2c;border:1px solid var(--line);border-radius:9px;color:var(--text);
+    padding:9px 12px;font:600 13px/1 inherit;width:150px;text-align:center}
+  #lobby input:focus{outline:none;border-color:var(--accent)}
+  #codeEin{text-transform:uppercase;letter-spacing:3px;width:110px}
+  .raumcode{font-size:13px;color:var(--muted);letter-spacing:1px}
+  .raumcode b{font-size:26px;color:var(--accent);letter-spacing:6px;display:block;margin-top:2px}
+  #spielerListe{display:flex;flex-direction:column;gap:5px;width:100%;max-width:340px}
+  .sp{display:flex;align-items:center;gap:8px;background:#101a2c;border:1px solid var(--line);
+    border-radius:9px;padding:6px 10px;font-size:13px}
+  .sp .dot{width:10px;height:10px}
+  .sp .wer{flex:1;text-align:left}
+  .sp .rolle{color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:1px}
+  #lobbyHinweis{font-size:12.5px;color:var(--muted);min-height:16px;text-align:center}
+  #lobbyHinweis.warn{color:#ffb4b4}
   #setup{display:flex;gap:6px;align-items:center}
   .chip{background:#1b2a44;border:1px solid var(--line);border-radius:999px;
     padding:4px 11px;font-size:11.5px;font-weight:700;color:#bcd0f0;letter-spacing:.6px}
@@ -78,10 +95,10 @@
 <body>
 
 <div id="hud">
-  <div class="team"><span class="dot home"></span><span>DEIN TEAM</span></div>
+  <div class="team"><span class="dot home" id="dotLinks"></span><span>DEIN TEAM</span></div>
   <div id="score">0 : 0</div>
-  <div class="team"><span>GEGNER</span><span class="dot away"></span></div>
-  <div id="setup"><span class="chip" id="chipMode">1 vs 1</span><span class="chip" id="chipDiff">Einfach</span></div>
+  <div class="team"><span>GEGNER</span><span class="dot away" id="dotRechts"></span></div>
+  <div id="setup"><span class="chip" id="chipNetz" hidden>offline</span><span class="chip" id="chipMode">1 vs 1</span><span class="chip" id="chipDiff">Einfach</span></div>
   <div id="clock"><b>00:00</b><span id="period">1. Halbzeit</span></div>
 </div>
 
@@ -97,6 +114,23 @@
       <div class="k"><kbd>B</kbd> Grätsche (Slide)</div>
       <div class="k"><kbd>C</kbd> Spieler wechseln</div>
       <div class="k"><kbd>Enter</kbd> Pass</div>
+    </div>
+    <div id="lobby">
+      <div class="lobbyzeile" id="lobbyStart">
+        <input id="nameEin" maxlength="14" placeholder="Dein Name">
+        <button class="opt" id="btnErstellen">Raum erstellen</button>
+        <input id="codeEin" maxlength="4" placeholder="CODE">
+        <button class="opt" id="btnBeitreten">Beitreten</button>
+      </div>
+      <div id="lobbyRaum" hidden>
+        <div class="raumcode">Raumcode zum Weitergeben<b id="codeAnzeige">----</b></div>
+        <div id="spielerListe"></div>
+        <div class="lobbyzeile">
+          <button class="opt" id="btnTeam">Seite wechseln</button>
+          <button class="opt" id="btnVerlassen">Raum verlassen</button>
+        </div>
+      </div>
+      <div id="lobbyHinweis"></div>
     </div>
     <div class="opts">
       <div class="optrow"><span>Modus</span>
@@ -154,6 +188,16 @@ const startBtn  = document.getElementById("startBtn");
 const resumeBtn = document.getElementById("resumeBtn");
 const chipMode  = document.getElementById("chipMode");
 const chipDiff  = document.getElementById("chipDiff");
+const chipNetz  = document.getElementById("chipNetz");
+const lobbyStart= document.getElementById("lobbyStart");
+const lobbyRaum = document.getElementById("lobbyRaum");
+const lobbyHinw = document.getElementById("lobbyHinweis");
+const nameEin   = document.getElementById("nameEin");
+const codeEin   = document.getElementById("codeEin");
+const codeAnz   = document.getElementById("codeAnzeige");
+const spListe   = document.getElementById("spielerListe");
+const dotLinks  = document.getElementById("dotLinks");
+const dotRechts = document.getElementById("dotRechts");
 
 /* ------------------------- Eingabe ------------------------- */
 const keys = new Set();
@@ -202,6 +246,12 @@ function norm(x,y){ const l = Math.hypot(x,y) || 1; return [x/l, y/l]; }
 const rnd = (a,b) => a + Math.random()*(b-a);
 
 /* ------------------------ Spielzustand --------------------- */
+/* Netzwerk: offline ist man selbst Gastgeber mit einem einzigen Sitz */
+const net = { ws:null, myId:"local", host:true, inRoom:false, code:null,
+              seats:[{ id:"local", name:"Du", team:0 }], verbunden:false, ping:0,
+              seq:0, letzterStand:0, ziel:null, evAkku:0, letzteSendung:0, letzterPing:0 };
+const meineId = () => net.myId;
+
 /* Modus und Schwierigkeit – Voreinstellung: 1 gegen 1 auf Einfach */
 const settings = { mode: "1v1", diff: "einfach" };
 
@@ -267,16 +317,53 @@ function newMatch(){
   state = {
     score: [0,0], time: 0, period: 1,
     running: false, over: false, paused: false,
-    freeze: 0, message: "", messageT: 0,
+    freeze: 0, msgCode: 0, messageT: 0,
     pendingKickoff: null, grace: 0, kickTeam: 0,
-    charge: 0, charging: false,
-    active: players.find(p => p.team === 0 && p.role === "ATT"),
+    seats: [], inp: {},
     mode: settings.mode, diff: settings.diff,
     halfLen: settings.mode === "1v1" ? HALF_LENGTH_1V1 : HALF_LENGTH,
     shake: 0, trail: []
   };
+  setupSeats();
   kickoff(0);
   updateHud();
+}
+
+/* --------------------- Sitze und Zuordnung ------------------ */
+const ROLLEN_RANG = { ATT:0, MID:1, DEF:2, GK:3 };
+const LEERE_EINGABE = { ax:0, ay:0, sprint:false, shoot:false, slideT:0, passT:0, switchT:0 };
+
+// Jeder Sitz steuert genau einen Feldspieler; der Rest bleibt bei der KI.
+function setupSeats(){
+  state.seats = [];
+  state.inp = {};
+  const belegt = new Set();
+  for (const s of net.seats){
+    const frei = players.filter(p => p.team === s.team && p.role !== "GK" && !belegt.has(p.id))
+                        .sort((a,b) => ROLLEN_RANG[a.role] - ROLLEN_RANG[b.role]);
+    if (!frei.length) continue;                       // kein Platz mehr -> Zuschauer
+    belegt.add(frei[0].id);
+    state.seats.push({ id:s.id, name:s.name, team:s.team, ctrl:frei[0].id, charge:0, charging:false });
+    state.inp[s.id] = { ...LEERE_EINGABE };
+  }
+}
+
+const seatOfPlayer = p => state.seats.find(s => s.ctrl === p.id);
+const meinSitz     = () => state.seats.find(s => s.id === meineId());
+const meinSpieler  = () => { const s = meinSitz(); return s ? players[s.ctrl] : null; };
+
+// Ballfuehrenden automatisch uebernehmen – der raeumlich naechste Sitz bekommt ihn
+function giveControl(p){
+  if (!p || p.role === "GK" || seatOfPlayer(p)) return;
+  const meine = state.seats.filter(s => s.team === p.team);
+  if (!meine.length) return;
+  let best = meine[0], bd = 1e9;
+  for (const s of meine){
+    const cur = players[s.ctrl];
+    const d = cur ? dist(cur, p) : 1e9;
+    if (d < bd){ bd = d; best = s; }
+  }
+  best.ctrl = p.id;
 }
 
 function kickoff(startTeam){
@@ -288,7 +375,7 @@ function kickoff(startTeam){
   }
   ball.x = W/2; ball.y = H/2; ball.vx = ball.vy = 0; ball.z = 0; ball.vz = 0;
   ball.owner = null; ball.lastOwner = null; ball.lock = 0;
-  state.charge = 0; state.charging = false;
+  for (const s of state.seats){ s.charge = 0; s.charging = false; }
   state.grace = 1.15;          // Gegner halten beim Anstoss Abstand
   state.kickTeam = startTeam;
 
@@ -297,7 +384,7 @@ function kickoff(startTeam){
               || players.find(p => p.team === startTeam && p.role !== "GK");
   starter.x = W/2 - (startTeam === 0 ? 34 : -34); starter.y = H/2;
   ball.owner = starter;
-  if (startTeam === 0) state.active = starter;
+  giveControl(starter);
 }
 
 /* --------------------- Tore & Zielpunkte ------------------- */
@@ -367,7 +454,7 @@ function pass(p){
   const d = Math.hypot(tx - p.x, ty - p.y);
   releaseBall(clamp(230 + d * .95, 260, 620), dx, dy, .35, p);
   sfxKick();
-  if (p.team === 0) state.active = best;   // Kamera folgt dem Empfaenger
+  if (best.role !== "GK") giveControl(best);   // Steuerung folgt dem Empfaenger
 }
 
 /* --------------------- Spielerbewegung --------------------- */
@@ -553,27 +640,26 @@ function aiPlayer(p, dt){
 }
 
 /* --------------------- Spielerwechsel ---------------------- */
-function switchPlayer(){
-  let mates = players.filter(p => p.team === 0 && p.role !== "GK" && p !== state.active);
+function switchPlayer(seat){
+  const cur = players[seat.ctrl];
+  const frei = p => p.team === seat.team && p !== cur && !seatOfPlayer(p);
+  let mates = players.filter(p => frei(p) && p.role !== "GK");
   // Im 1 gegen 1 gibt es nur einen Feldspieler – dann auf den Torwart wechseln
-  if (!mates.length) mates = players.filter(p => p.team === 0 && p !== state.active);
+  if (!mates.length) mates = players.filter(frei);
   if (!mates.length) return;
   mates.sort((a,b) => dist(a, ball) - dist(b, ball));
-  state.active = mates[0];
-  beep(720, .05, "sine", .05);
+  seat.ctrl = mates[0].id;
+  if (seat.id === meineId()) beep(720, .05, "sine", .05);
 }
 
 /* -------------------- Steuerung Spieler -------------------- */
-function humanControl(p, dt){
-  let ax = 0, ay = 0;
-  if (down("ArrowLeft"))  ax -= 1;
-  if (down("ArrowRight")) ax += 1;
-  if (down("ArrowUp"))    ay -= 1;
-  if (down("ArrowDown"))  ay += 1;
+function humanControl(p, dt, seat){
+  const inp = state.inp[seat.id] || LEERE_EINGABE;
+  let ax = inp.ax, ay = inp.ay;
   if (ax || ay) [ax, ay] = norm(ax, ay);
 
   const hasBall = ball.owner === p;
-  const wantsSprint = down("KeyA") && p.stamina > .05;
+  const wantsSprint = inp.sprint && p.stamina > .05;
   p.sprint = wantsSprint && (ax || ay);
 
   let maxSpeed = hasBall ? 190 : 212;
@@ -583,21 +669,21 @@ function humanControl(p, dt){
   movePlayer(p, ax, ay, maxSpeed, dt);
 
   // B – Graetsche
-  if (hit("KeyB")) startSlide(p);
+  if (inp.slideT > 0){ inp.slideT = 0; startSlide(p); }
 
   // Leertaste – Schuss aufladen
-  if (down("Space") && hasBall){
-    state.charging = true;
-    state.charge = clamp(state.charge + dt / .85, 0, 1);
-  } else if (state.charging){
-    const power = state.charge;
-    state.charging = false; state.charge = 0;
+  if (inp.shoot && hasBall){
+    seat.charging = true;
+    seat.charge = clamp(seat.charge + dt / .85, 0, 1);
+  } else if (seat.charging){
+    const power = seat.charge;
+    seat.charging = false; seat.charge = 0;
     if (hasBall) shoot(p, power);
   }
-  if (!hasBall && !down("Space")){ state.charging = false; state.charge = 0; }
+  if (!hasBall && !inp.shoot){ seat.charging = false; seat.charge = 0; }
 
   // Enter – Pass
-  if (hit("Enter") && hasBall && p.kickCd <= 0) pass(p);
+  if (inp.passT > 0 && hasBall && p.kickCd <= 0){ inp.passT = 0; pass(p); }
 }
 
 /* ------------------------ Ballphysik ----------------------- */
@@ -673,8 +759,8 @@ function ballPickup(dt){
     if (best.slide > 0){                 // Graetsche klaert den Ball
       const [dx, dy] = norm(best.dx, best.dy);
       releaseBall(300, dx, dy, .5, best);
-    } else if (best.team === 0 && best.role !== "GK"){
-      state.active = best;               // automatisch auf den Ballfuehrenden wechseln
+    } else if (best.role !== "GK"){
+      giveControl(best);                 // automatisch auf den Ballfuehrenden wechseln
     }
     beep(420, .04, "sine", .04);
   }
@@ -744,7 +830,7 @@ function pressureSteal(dt){
 function scoreGoal(team){
   state.score[team]++;
   state.freeze = 2.2;
-  state.message = team === 0 ? "TOOOR!" : "GEGENTOR";
+  state.msgCode = team === 0 ? 1 : 2;      // welches Team getroffen hat
   state.messageT = 2.2;
   state.shake = 14;
   sfxGoal();
@@ -754,7 +840,11 @@ function scoreGoal(team){
 }
 
 function updateHud(){
-  scoreEl.textContent = state.score[0] + " : " + state.score[1];
+  const sitz = meinSitz();
+  const mt = sitz ? sitz.team : 0;
+  scoreEl.textContent = state.score[mt] + " : " + state.score[1-mt];
+  dotLinks.className  = "dot " + (mt === 0 ? "home" : "away");
+  dotRechts.className = "dot " + (mt === 0 ? "away" : "home");
   const t = Math.floor(state.time) + (state.period - 1) * state.halfLen;
   const mm = String(Math.floor(t/60)).padStart(2,"0");
   const ss = String(Math.floor(t%60)).padStart(2,"0");
@@ -767,7 +857,7 @@ function updateHud(){
 function endHalf(){
   if (state.period === 1){
     state.period = 2; state.time = 0;
-    state.message = "HALBZEIT"; state.messageT = 2.6; state.freeze = 2.6;
+    state.msgCode = 3; state.messageT = 2.6; state.freeze = 2.6;
     sfxWhistle();
     state.pendingKickoff = 1;   // zweite Halbzeit stoesst der Gegner an
   } else {
@@ -797,6 +887,12 @@ function step(dt){
   }
   state.grace = Math.max(0, state.grace - dt);
   state.time += dt;
+
+  // Spielerwechsel vor der Bewegung, damit er sofort greift
+  for (const s of state.seats){
+    const inp = state.inp[s.id];
+    if (inp && inp.switchT > 0){ inp.switchT = 0; switchPlayer(s); }
+  }
   if (state.time >= state.halfLen){ endHalf(); return; }
 
   for (const p of players){
@@ -816,7 +912,8 @@ function step(dt){
       p.y = clamp(p.y + p.vy*dt, PAD + P_R, H - PAD - P_R);
       continue;
     }
-    if (p.team === 0 && p === state.active) humanControl(p, dt);
+    const sitz = seatOfPlayer(p);
+    if (sitz) humanControl(p, dt, sitz);
     else aiPlayer(p, dt);
   }
 
@@ -831,6 +928,14 @@ function step(dt){
   if (state.trail.length > 14) state.trail.shift();
   for (const t of state.trail) t.a -= dt * 2.2;
   state.trail = state.trail.filter(t => t.a > 0);
+
+  // Tastendruck-Ereignisse laufen nach kurzer Zeit ab, falls sie nicht greifen konnten
+  for (const id in state.inp){
+    const i = state.inp[id];
+    i.slideT  = Math.max(0, i.slideT  - dt);
+    i.passT   = Math.max(0, i.passT   - dt);
+    i.switchT = Math.max(0, i.switchT - dt);
+  }
 
   state.shake *= Math.max(0, 1 - 6*dt);
   state.messageT = Math.max(0, state.messageT - dt);
@@ -880,7 +985,8 @@ function drawPitch(){
 }
 
 function drawPlayer(p){
-  const isActive = p === state.active;
+  const sitz = seatOfPlayer(p);
+  const isActive = !!sitz && sitz.id === meineId();
   const col = p.team === 0 ? "#2f7ef7" : "#ef4d4d";
   const dark = p.team === 0 ? "#1a4fa8" : "#a32626";
 
@@ -888,7 +994,7 @@ function drawPlayer(p){
   ctx.fillStyle = "rgba(0,0,0,.28)";
   ctx.beginPath(); ctx.ellipse(p.x, p.y + 9, P_R*1.05, P_R*.5, 0, 0, Math.PI*2); ctx.fill();
 
-  if (isActive){                                   // Marker
+  if (isActive){                                   // eigener Spieler
     ctx.strokeStyle = "#ffd166"; ctx.lineWidth = 3;
     ctx.beginPath(); ctx.arc(p.x, p.y, P_R + 8, 0, Math.PI*2); ctx.stroke();
     ctx.fillStyle = "#ffd166";
@@ -897,6 +1003,20 @@ function drawPlayer(p){
     ctx.lineTo(p.x - 7, p.y - P_R - 25);
     ctx.lineTo(p.x + 7, p.y - P_R - 25);
     ctx.closePath(); ctx.fill();
+  } else if (sitz){                                // von einem Menschen gesteuert
+    ctx.strokeStyle = "rgba(232,238,252,.75)"; ctx.lineWidth = 2;
+    ctx.setLineDash([4,4]);
+    ctx.beginPath(); ctx.arc(p.x, p.y, P_R + 6, 0, Math.PI*2); ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  if (sitz && net.inRoom){                         // Name ueber dem Kopf
+    ctx.font = "600 11px Segoe UI, sans-serif";
+    ctx.textAlign = "center"; ctx.textBaseline = "bottom";
+    const y = p.y - P_R - (isActive ? 28 : 12);
+    ctx.lineWidth = 3; ctx.strokeStyle = "rgba(6,11,20,.75)";
+    ctx.strokeText(sitz.name, p.x, y);
+    ctx.fillStyle = isActive ? "#ffd166" : "#e8eefc";
+    ctx.fillText(sitz.name, p.x, y);
   }
 
   ctx.save();
@@ -949,8 +1069,10 @@ function drawBall(){
 }
 
 function drawPowerBar(){
-  if (!state.charging || state.charge <= 0) return;
-  const p = state.active;
+  const seat = meinSitz();
+  if (!seat || !seat.charging || seat.charge <= 0) return;
+  const p = players[seat.ctrl];
+  if (!p) return;
   const w = 60, h = 8;
   const x = p.x - w/2, y = p.y - P_R - 34;
   ctx.fillStyle = "rgba(0,0,0,.55)";
@@ -958,20 +1080,32 @@ function drawPowerBar(){
   const g = ctx.createLinearGradient(x, 0, x+w, 0);
   g.addColorStop(0, "#37e0a0"); g.addColorStop(.6, "#ffd166"); g.addColorStop(1, "#ef4d4d");
   ctx.fillStyle = g;
-  ctx.fillRect(x, y, w * state.charge, h);
+  ctx.fillRect(x, y, w * seat.charge, h);
+}
+
+// Jeder sieht die Meldung aus Sicht seiner eigenen Mannschaft
+function meldungText(){
+  const c = state.msgCode;
+  if (c === 3) return "HALBZEIT";
+  if (c !== 1 && c !== 2) return "";
+  const sitz = meinSitz();
+  const meinTeam = sitz ? sitz.team : 0;
+  return (c - 1) === meinTeam ? "TOOOR!" : "GEGENTOR";
 }
 
 function drawMessage(){
   if (state.messageT <= 0) return;
+  const text = meldungText();
+  if (!text) return;
   const a = Math.min(1, state.messageT);
   ctx.save();
   ctx.globalAlpha = a;
   ctx.textAlign = "center"; ctx.textBaseline = "middle";
   ctx.font = "bold 76px Segoe UI, sans-serif";
   ctx.lineWidth = 8; ctx.strokeStyle = "rgba(0,0,0,.6)";
-  ctx.strokeText(state.message, W/2, H/2 - 20);
-  ctx.fillStyle = state.message === "GEGENTOR" ? "#ef4d4d" : "#ffd166";
-  ctx.fillText(state.message, W/2, H/2 - 20);
+  ctx.strokeText(text, W/2, H/2 - 20);
+  ctx.fillStyle = text === "GEGENTOR" ? "#ef4d4d" : "#ffd166";
+  ctx.fillText(text, W/2, H/2 - 20);
   ctx.restore();
 }
 
@@ -1002,6 +1136,246 @@ function render(){
   if (state.paused) drawPaused();
 }
 
+/* ========================= Netzwerk ========================= */
+const r1 = v => Math.round(v * 10) / 10;
+const r2 = v => Math.round(v * 100) / 100;
+
+function hinweis(text, warn){
+  lobbyHinw.textContent = text || "";
+  lobbyHinw.classList.toggle("warn", !!warn);
+}
+
+function netzChip(){
+  chipNetz.hidden = !net.inRoom;
+  if (net.inRoom) chipNetz.textContent = "Raum " + net.code + (net.ping ? " · " + net.ping + " ms" : "");
+}
+
+function sendeNetz(o){
+  if (net.ws && net.ws.readyState === WebSocket.OPEN) net.ws.send(JSON.stringify(o));
+}
+
+function verbinde(dann){
+  if (location.protocol === "file:"){
+    hinweis("Dafuer muss das Spiel vom Server kommen: im Projektordner \"node server.js\" starten " +
+            "und die angezeigte Adresse im Browser oeffnen.", true);
+    return;
+  }
+  if (net.ws && net.ws.readyState === WebSocket.OPEN){ dann(); return; }
+  hinweis("Verbinde ...");
+  const ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host);
+  net.ws = ws;
+  ws.onopen    = () => { net.verbunden = true; hinweis(""); dann(); };
+  ws.onmessage = e => { let m; try { m = JSON.parse(e.data); } catch { return; } empfange(m); };
+  ws.onerror   = () => hinweis("Server nicht erreichbar.", true);
+  ws.onclose   = () => {
+    net.verbunden = false;
+    if (net.inRoom) raumEnde("Verbindung zum Server verloren.");
+    else hinweis("Keine Verbindung zum Server.", true);
+  };
+}
+
+function zeigeMenue(){
+  overlay.classList.remove("hidden");
+  resumeBtn.hidden = true;
+  paintOptions();
+}
+
+function raumEnde(text){
+  net.inRoom = false; net.host = true; net.code = null; net.ziel = null;
+  net.myId = "local"; net.seats = [{ id:"local", name:"Du", team:0 }];
+  lobbyRaum.hidden = true; lobbyStart.hidden = false;
+  state.running = false;
+  newMatch();
+  netzChip(); zeigeMenue();
+  hinweis(text || "", !!text);
+}
+
+function zeichneSpielerListe(){
+  spListe.textContent = "";
+  for (const s of net.seats){
+    const zeile = document.createElement("div");
+    zeile.className = "sp";
+    const punkt = document.createElement("span");
+    punkt.className = "dot " + (s.team === 0 ? "home" : "away");
+    const wer = document.createElement("span");
+    wer.className = "wer";
+    wer.textContent = s.name + (s.id === net.myId ? " (du)" : "");
+    const rolle = document.createElement("span");
+    rolle.className = "rolle";
+    rolle.textContent = s.host ? "Gastgeber" : "";
+    zeile.append(punkt, wer, rolle);
+    spListe.appendChild(zeile);
+  }
+}
+
+// Gastgeber: Sitze an die aktuelle Raumliste angleichen, auch mitten im Spiel
+function synchronisiereSitze(){
+  if (!state || !state.seats) return;
+  const nach = new Map(net.seats.map(s => [s.id, s]));
+  // Wer weg ist oder die Seite gewechselt hat, gibt seinen Spieler an die KI ab
+  state.seats = state.seats.filter(s => {
+    const n = nach.get(s.id);
+    if (!n || n.team !== s.team){ delete state.inp[s.id]; return false; }
+    s.name = n.name;
+    return true;
+  });
+  // Neue bekommen einen freien Feldspieler, falls noch einer frei ist
+  const belegt = new Set(state.seats.map(s => s.ctrl));
+  for (const n of net.seats){
+    if (state.seats.some(s => s.id === n.id)) continue;
+    const frei = players.filter(p => p.team === n.team && p.role !== "GK" && !belegt.has(p.id))
+                        .sort((a,b) => ROLLEN_RANG[a.role] - ROLLEN_RANG[b.role]);
+    if (!frei.length) continue;                        // kein Platz -> Zuschauer
+    belegt.add(frei[0].id);
+    state.seats.push({ id:n.id, name:n.name, team:n.team, ctrl:frei[0].id, charge:0, charging:false });
+    state.inp[n.id] = { ...LEERE_EINGABE };
+  }
+}
+
+function empfange(m){
+  switch (m.t){
+    case "beigetreten":
+      net.inRoom = true; net.myId = m.id; net.host = m.host; net.code = m.code;
+      net.seats = m.sitze;
+      settings.mode = m.modus; settings.stufe = m.stufe; settings.diff = m.stufe;
+      lobbyStart.hidden = true; lobbyRaum.hidden = false;
+      codeAnz.textContent = m.code;
+      newMatch();
+      zeichneSpielerListe(); paintOptions(); netzChip();
+      if (m.laeuft && !net.host){
+        state.running = true;
+        overlay.classList.add("hidden");
+      }
+      hinweis(net.host ? "Code weitergeben. Wenn alle da sind: Anpfiff."
+                       : (m.laeuft ? "Spiel laeuft – du bist ab dem naechsten Anpfiff dabei."
+                                   : "Du bist drin. Der Gastgeber startet das Spiel."));
+      break;
+    case "sitze":
+      net.seats = m.sitze;
+      if (net.host) synchronisiereSitze();     // Weggegangene abgeben, Neue aufnehmen
+      zeichneSpielerListe(); paintOptions();
+      break;
+    case "aufstellung":
+      settings.mode = m.modus; settings.diff = m.stufe; paintOptions();
+      break;
+    case "start":
+      net.seats = m.sitze;
+      settings.mode = m.modus; settings.diff = m.stufe;
+      newMatch();
+      state.running = true; state.paused = false;
+      overlay.classList.add("hidden"); resumeBtn.hidden = true;
+      sfxWhistle();
+      break;
+    case "stand":     if (!net.host) wendeStandAn(m); break;
+    case "eingabe":   if (net.host)  nimmEingabe(m);  break;
+    case "raum_zu":   raumEnde(m.grund || "Der Raum wurde geschlossen."); break;
+    case "fehler":    hinweis(m.text, true); break;
+    case "pong":      net.ping = Math.round(performance.now() - m.z); netzChip(); break;
+  }
+}
+
+/* ---- Gastgeber: Spielstand packen | Gast: Spielstand uebernehmen ---- */
+function baueStand(){
+  const pl = [];
+  for (const p of players)
+    pl.push(r1(p.x), r1(p.y), r2(p.dx), r2(p.dy), (p.stun > 0 ? 1 : 0) | (p.slide > 0 ? 2 : 0));
+  return { t:"stand", n:++net.seq, pl,
+    bl:[r1(ball.x), r1(ball.y), r2(ball.z), ball.owner ? ball.owner.id : -1],
+    sc:state.score.slice(), tm:r1(state.time), pe:state.period, hl:state.halfLen,
+    fz:r2(state.freeze), mc:state.msgCode, mt:r2(state.messageT), ov:state.over ? 1 : 0,
+    se:state.seats.map(s => [s.id, s.ctrl, r2(s.charge), s.charging ? 1 : 0]) };
+}
+
+function wendeStandAn(m){
+  if (m.n <= net.letzterStand) return;                 // veraltetes Paket
+  if (!players.length || m.pl.length !== players.length * 5) return;   // andere Aufstellung
+  net.letzterStand = m.n;
+  net.ziel = m;
+
+  const vorher = state.msgCode;
+  state.score = m.sc; state.time = m.tm; state.period = m.pe; state.halfLen = m.hl;
+  state.freeze = m.fz; state.msgCode = m.mc; state.messageT = m.mt; state.over = !!m.ov;
+
+  for (const [id, ctrl, charge, charging] of m.se){
+    let sitz = state.seats.find(x => x.id === id);
+    if (!sitz){
+      const bekannt = net.seats.find(n => n.id === id);
+      sitz = { id, name: bekannt ? bekannt.name : "?", team: players[ctrl] ? players[ctrl].team : 0,
+               ctrl, charge:0, charging:false };
+      state.seats.push(sitz);
+      state.inp[id] = { ...LEERE_EINGABE };
+    }
+    sitz.ctrl = ctrl; sitz.charge = charge; sitz.charging = !!charging;
+  }
+  const nochDa = new Set(m.se.map(e => e[0]));
+  state.seats = state.seats.filter(s => nochDa.has(s.id));
+  if (m.mc !== vorher && (m.mc === 1 || m.mc === 2)){ sfxGoal(); state.shake = 14; }
+  updateHud();
+}
+
+// Gast: weich auf den zuletzt empfangenen Stand zulaufen
+function glaetteZumStand(dt){
+  const z = net.ziel;
+  if (!z || z.pl.length !== players.length * 5) return;
+  const k = Math.min(1, 24 * dt), kb = Math.min(1, 34 * dt);
+  for (let i = 0; i < players.length; i++){
+    const p = players[i], o = i * 5;
+    p.x += (z.pl[o]   - p.x) * k;
+    p.y += (z.pl[o+1] - p.y) * k;
+    p.dx = z.pl[o+2]; p.dy = z.pl[o+3];
+    p.stun  = (z.pl[o+4] & 1) ? .1 : 0;
+    p.slide = (z.pl[o+4] & 2) ? .1 : 0;
+  }
+  ball.x += (z.bl[0] - ball.x) * kb;
+  ball.y += (z.bl[1] - ball.y) * kb;
+  ball.z = z.bl[2];
+  ball.owner = z.bl[3] >= 0 ? players[z.bl[3]] : null;
+
+  state.messageT = Math.max(0, state.messageT - dt);
+  state.shake *= Math.max(0, 1 - 6 * dt);
+  state.trail.push({ x: ball.x, y: ball.y, a: 1 });
+  if (state.trail.length > 14) state.trail.shift();
+  for (const t of state.trail) t.a -= dt * 2.2;
+  state.trail = state.trail.filter(t => t.a > 0);
+}
+
+/* ---- Gast schickt Eingaben | Gastgeber nimmt sie entgegen ---- */
+function sendeEingabe(){
+  const seat = meinSitz(); if (!seat) return;
+  const inp = state.inp[seat.id]; if (!inp) return;
+  sendeNetz({ t:"eingabe", ax:inp.ax, ay:inp.ay, sp:inp.sprint ? 1 : 0, sh:inp.shoot ? 1 : 0, ev:net.evAkku });
+  net.evAkku = 0;
+}
+
+function nimmEingabe(m){
+  const i = state.inp[m.von];
+  if (!i) return;
+  i.ax = clamp(Number(m.ax) || 0, -1, 1);
+  i.ay = clamp(Number(m.ay) || 0, -1, 1);
+  i.sprint = !!m.sp;
+  i.shoot  = !!m.sh;
+  const ev = Number(m.ev) || 0;
+  if (ev & 1) i.slideT  = .2;
+  if (ev & 2) i.passT   = .2;
+  if (ev & 4) i.switchT = .2;
+}
+
+/* ----------------- Eingaben des eigenen Sitzes -------------- */
+function sammleEingaben(){
+  const seat = meinSitz();
+  if (!seat) return;
+  const inp = state.inp[seat.id];
+  if (!inp) return;
+  const spielbar = state.running && !state.paused && !state.over;
+  inp.ax = spielbar ? (down("ArrowRight") ? 1 : 0) - (down("ArrowLeft") ? 1 : 0) : 0;
+  inp.ay = spielbar ? (down("ArrowDown")  ? 1 : 0) - (down("ArrowUp")   ? 1 : 0) : 0;
+  inp.sprint = spielbar && down("KeyA");
+  inp.shoot  = spielbar && down("Space");
+  if (spielbar && hit("KeyB")){ inp.slideT  = .2; net.evAkku |= 1; }
+  if (spielbar && hit("Enter")){ inp.passT   = .2; net.evAkku |= 2; }
+  if (spielbar && hit("KeyC")){ inp.switchT = .2; net.evAkku |= 4; }
+}
+
 /* -------------------------- Loop --------------------------- */
 let last = performance.now(), acc = 0;
 const FIXED = 1/60;
@@ -1012,19 +1386,38 @@ function loop(now){
   last = now;
   if (dt > .25) dt = .25;
 
-  if (hit("KeyP") && state.running && !state.over) state.paused = !state.paused;
-  if (hit("KeyR")){ newMatch(); state.running = true; state.paused = false; overlay.classList.add("hidden"); }
+  const istGastgeber = !net.inRoom || net.host;
+  if (hit("KeyP") && istGastgeber && state.running && !state.over) state.paused = !state.paused;
+  if (hit("KeyR") && istGastgeber && !net.inRoom){
+    newMatch(); state.running = true; state.paused = false; overlay.classList.add("hidden");
+  }
   if (hit("KeyM")){ soundOn = !soundOn; }
   if (hit("Escape")){
     if (overlay.classList.contains("hidden")) openMenu();
     else if (state.running && !state.over) resumeGame();
   }
-  if (hit("KeyC") && state.running && !state.paused) switchPlayer();
+  sammleEingaben();
 
-  if (state.running && !state.paused && !state.over){
-    acc += dt;
-    let guard = 0;
-    while (acc >= FIXED && guard++ < 5){ step(FIXED); acc -= FIXED; }
+  if (istGastgeber){
+    if (state.running && !state.paused && !state.over){
+      acc += dt;
+      let guard = 0;
+      while (acc >= FIXED && guard++ < 5){ step(FIXED); acc -= FIXED; }
+    }
+    if (net.inRoom && now - net.letzteSendung > 50){      // 20 Staende pro Sekunde
+      net.letzteSendung = now;
+      sendeNetz(baueStand());
+    }
+  } else {
+    glaetteZumStand(dt);
+    if (now - net.letzteSendung > 45){                    // Eingaben zum Gastgeber
+      net.letzteSendung = now;
+      sendeEingabe();
+    }
+  }
+  if (net.inRoom && now - net.letzterPing > 2000){
+    net.letzterPing = now;
+    sendeNetz({ t:"ping", z: now });
   }
   pressed.clear();
   render();
@@ -1050,6 +1443,11 @@ function paintOptions(){
     b.classList.toggle("active", b.dataset.diff === settings.diff);
   chipMode.textContent = settings.mode === "1v1" ? "1 vs 1" : "5 vs 5";
   chipDiff.textContent = DIFFS[settings.diff].name;
+  const gast = net.inRoom && !net.host;
+  for (const b of document.querySelectorAll(".opt[data-mode], .opt[data-diff]")) b.disabled = gast;
+  startBtn.disabled = gast;
+  startBtn.textContent = gast ? "WARTET AUF DEN GASTGEBER"
+                              : (state && state.over ? "NEUES SPIEL" : "ANPFIFF");
   if (!state || !state.over){
     ovText.textContent = settings.mode === "1v1"
       ? "1 gegen 1: du und dein Torwart gegen einen Gegner und seinen Keeper. Mit C wechselst du zwischen Feldspieler und Torwart."
@@ -1057,18 +1455,42 @@ function paintOptions(){
   }
 }
 
-for (const b of document.querySelectorAll(".opt")){
+for (const b of document.querySelectorAll(".opt[data-mode], .opt[data-diff]")){
   b.addEventListener("click", () => {
+    if (net.inRoom && !net.host){ hinweis("Modus und Schwierigkeit waehlt der Gastgeber.", true); return; }
     if (b.dataset.mode) settings.mode = b.dataset.mode;
     if (b.dataset.diff) settings.diff = b.dataset.diff;
     audioUnlock(); beep(620, .05, "sine", .05);
     paintOptions();
+    if (net.inRoom) sendeNetz({ t:"aufstellung", modus: settings.mode, stufe: settings.diff });
   });
 }
 
+/* ---------------------- Lobby-Knoepfe ----------------------- */
+const spielerName = () => (nameEin.value || "").trim() || "Spieler";
+
+document.getElementById("btnErstellen").addEventListener("click", () => {
+  audioUnlock();
+  verbinde(() => sendeNetz({ t:"erstellen", name: spielerName() }));
+});
+document.getElementById("btnBeitreten").addEventListener("click", () => {
+  audioUnlock();
+  const code = codeEin.value.trim().toUpperCase();
+  if (code.length !== 4){ hinweis("Bitte den vierstelligen Raumcode eingeben.", true); return; }
+  verbinde(() => sendeNetz({ t:"beitreten", code, name: spielerName() }));
+});
+document.getElementById("btnTeam").addEventListener("click", () => sendeNetz({ t:"team" }));
+document.getElementById("btnVerlassen").addEventListener("click", () => {
+  if (net.ws) net.ws.close();
+  raumEnde("");
+});
+codeEin.addEventListener("keydown", e => { if (e.key === "Enter") document.getElementById("btnBeitreten").click(); });
+
 startBtn.addEventListener("click", () => {
   audioUnlock();
-  newMatch();                       // startet immer frisch mit den gewaehlten Einstellungen
+  if (net.inRoom && !net.host){ hinweis("Nur der Gastgeber pfeift an.", true); return; }
+  if (net.inRoom) sendeNetz({ t:"start" });   // Mitspieler zuerst informieren
+  newMatch();                                 // startet frisch mit den gewaehlten Einstellungen
   state.running = true; state.paused = false;
   overlay.classList.add("hidden");
   resumeBtn.hidden = true;
