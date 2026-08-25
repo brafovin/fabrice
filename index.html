@@ -30,7 +30,8 @@
   .dot.home{background:var(--home);box-shadow:0 0 12px var(--home)}
   .dot.away{background:var(--away);box-shadow:0 0 12px var(--away)}
   #score{font-size:30px;font-weight:800;font-variant-numeric:tabular-nums;letter-spacing:2px}
-  #clock{margin-left:auto;text-align:right}
+  #setup{margin-left:auto}
+  #clock{text-align:right}
   #clock b{font-size:22px;font-variant-numeric:tabular-nums}
   #clock span{display:block;font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:1.4px}
   #stage{position:relative;width:min(96vw,1050px);aspect-ratio:1050/680}
@@ -56,6 +57,19 @@
     border:0;border-radius:10px;padding:12px 26px;font-weight:800;font-size:15px;
     letter-spacing:1px;cursor:pointer;box-shadow:0 8px 22px rgba(55,224,160,.28)}
   .btn:hover{filter:brightness(1.08)}
+  .btn.ghost{background:#1b2a44;color:var(--text);box-shadow:none;border:1px solid var(--line)}
+  .opts{display:flex;flex-direction:column;gap:8px;align-items:center}
+  .optrow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:center}
+  .optrow>span{color:var(--muted);font-size:12px;text-transform:uppercase;
+    letter-spacing:1.4px;min-width:112px;text-align:right}
+  .opt{background:#101a2c;color:var(--muted);border:1px solid var(--line);border-radius:9px;
+    padding:8px 16px;font-size:13px;font-weight:600;cursor:pointer;transition:.12s}
+  .opt:hover{border-color:#3d5480;color:var(--text)}
+  .opt.active{background:linear-gradient(180deg,#22406e,#1a3357);color:#fff;
+    border-color:var(--accent);box-shadow:0 0 0 1px rgba(55,224,160,.35)}
+  #setup{display:flex;gap:6px;align-items:center}
+  .chip{background:#1b2a44;border:1px solid var(--line);border-radius:999px;
+    padding:4px 11px;font-size:11.5px;font-weight:700;color:#bcd0f0;letter-spacing:.6px}
   #legend{width:min(96vw,1050px);display:flex;flex-wrap:wrap;gap:8px;justify-content:center;
     color:var(--muted);font-size:12.5px}
   #legend .k{font-size:12.5px}
@@ -67,6 +81,7 @@
   <div class="team"><span class="dot home"></span><span>DEIN TEAM</span></div>
   <div id="score">0 : 0</div>
   <div class="team"><span>GEGNER</span><span class="dot away"></span></div>
+  <div id="setup"><span class="chip" id="chipMode">1 vs 1</span><span class="chip" id="chipDiff">Einfach</span></div>
   <div id="clock"><b>00:00</b><span id="period">1. Halbzeit</span></div>
 </div>
 
@@ -83,7 +98,21 @@
       <div class="k"><kbd>C</kbd> Spieler wechseln</div>
       <div class="k"><kbd>Enter</kbd> Pass</div>
     </div>
-    <button class="btn" id="startBtn">ANPFIFF</button>
+    <div class="opts">
+      <div class="optrow"><span>Modus</span>
+        <button class="opt" data-mode="1v1">1 gegen 1</button>
+        <button class="opt" data-mode="5v5">5 gegen 5</button>
+      </div>
+      <div class="optrow"><span>Schwierigkeit</span>
+        <button class="opt" data-diff="einfach">Einfach</button>
+        <button class="opt" data-diff="normal">Normal</button>
+        <button class="opt" data-diff="schwer">Schwer</button>
+      </div>
+    </div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center">
+      <button class="btn" id="startBtn">ANPFIFF</button>
+      <button class="btn ghost" id="resumeBtn" hidden>WEITER SPIELEN</button>
+    </div>
   </div>
 </div>
 
@@ -91,6 +120,7 @@
   <div class="k"><kbd>P</kbd> Pause</div>
   <div class="k"><kbd>R</kbd> Neues Spiel</div>
   <div class="k"><kbd>M</kbd> Sound an/aus</div>
+  <div class="k"><kbd>Esc</kbd> Menü (Modus &amp; Schwierigkeit)</div>
 </div>
 
 <script>
@@ -110,7 +140,8 @@ const CROSSBAR  = 2.75;               // Latte (Ballhoehe-Einheiten)
 const P_R = 13;                       // Spielerradius
 const B_R = 8;                        // Ballradius
 
-const HALF_LENGTH = 120;              // Sekunden pro Halbzeit
+const HALF_LENGTH = 120;              // Sekunden pro Halbzeit (5 gegen 5)
+const HALF_LENGTH_1V1 = 60;           // im Duell geht es schneller
 const cv  = document.getElementById("game");
 const ctx = cv.getContext("2d");
 
@@ -120,6 +151,9 @@ const periodEl  = document.getElementById("period");
 const overlay   = document.getElementById("overlay");
 const ovText    = document.getElementById("ovText");
 const startBtn  = document.getElementById("startBtn");
+const resumeBtn = document.getElementById("resumeBtn");
+const chipMode  = document.getElementById("chipMode");
+const chipDiff  = document.getElementById("chipDiff");
 
 /* ------------------------- Eingabe ------------------------- */
 const keys = new Set();
@@ -168,6 +202,35 @@ function norm(x,y){ const l = Math.hypot(x,y) || 1; return [x/l, y/l]; }
 const rnd = (a,b) => a + Math.random()*(b-a);
 
 /* ------------------------ Spielzustand --------------------- */
+/* Modus und Schwierigkeit – Voreinstellung: 1 gegen 1 auf Einfach */
+const settings = { mode: "1v1", diff: "einfach" };
+
+// Die Werte wirken nur auf das Gegnerteam (Team 1)
+const DIFFS = {
+  einfach: { name:"Einfach", aiSpeed:.84, aiTackle:.45, aiShotSpread:1.9, aiShotRange:.80,
+             gkSpeed:.78, gkTrack:.44, gkReach:21, steal:.5,  gkSave:.05, gkReact:.42 },
+  normal:  { name:"Normal",  aiSpeed:1,   aiTackle:1,   aiShotSpread:1,   aiShotRange:1,
+             gkSpeed:1,   gkTrack:.60, gkReach:24, steal:1,   gkSave:.18, gkReact:.30 },
+  schwer:  { name:"Schwer",  aiSpeed:1.09,aiTackle:1.6, aiShotSpread:.7,  aiShotRange:1.15,
+             gkSpeed:1.12,gkTrack:.68, gkReach:26, steal:1.4, gkSave:.32, gkReact:.27 },
+};
+const D = () => DIFFS[settings.diff];
+let GK_DIVE = 1.0;                    // Tempozuschlag beim Hechten
+
+// Im 1 gegen 1 ist der Torwart die einzige Deckung – dort haelt er mehr
+let GK_1V1_REACH = 3, GK_1V1_SAVE = 1.15;
+let GOAL_SIDE = 30;                   // wie weit sich ein Verteidiger goal-side stellt
+let LANE_W = 18;                      // halbe Breite der Schussbahn-Pruefung
+const gkReachOf = p => mod(p, "gkReach") + (state.mode === "1v1" ? GK_1V1_REACH : 0);
+const gkSaveOf  = p => clamp(mod(p, "gkSave") * (state.mode === "1v1" ? GK_1V1_SAVE : 1), 0, 1);
+// Modifikator gilt nur fuer den Gegner – dein eigenes Team spielt immer auf "Normal"
+const mod = (p, key) => (p.team === 1 ? D() : DIFFS.normal)[key];
+
+const FORMATION_1V1 = [           // ein Feldspieler plus Torwart
+  { role:"GK",  x: 58,  y: H/2, num: 1  },
+  { role:"ATT", x: 420, y: H/2, num: 10 },
+];
+
 const FORMATION = [               // Basisformation Team 0 (greift nach rechts an)
   { role:"GK",  x: 58,  y: H/2,      num: 1  },
   { role:"DEF", x: 250, y: H/2-135,  num: 4  },
@@ -195,8 +258,9 @@ function makePlayer(team, spec, id){
 function newMatch(){
   players = [];
   let id = 0;
-  for (const s of FORMATION) players.push(makePlayer(0, s, id++));
-  for (const s of FORMATION) players.push(makePlayer(1, s, id++));
+  const form = settings.mode === "1v1" ? FORMATION_1V1 : FORMATION;
+  for (const s of form) players.push(makePlayer(0, s, id++));
+  for (const s of form) players.push(makePlayer(1, s, id++));
 
   ball = { x: W/2, y: H/2, vx: 0, vy: 0, z: 0, vz: 0, owner: null, lastOwner: null, lock: 0 };
 
@@ -207,6 +271,8 @@ function newMatch(){
     pendingKickoff: null, grace: 0, kickTeam: 0,
     charge: 0, charging: false,
     active: players.find(p => p.team === 0 && p.role === "ATT"),
+    mode: settings.mode, diff: settings.diff,
+    halfLen: settings.mode === "1v1" ? HALF_LENGTH_1V1 : HALF_LENGTH,
     shake: 0, trail: []
   };
   kickoff(0);
@@ -227,7 +293,8 @@ function kickoff(startTeam){
   state.kickTeam = startTeam;
 
   // Anstoss: Mittelfeldspieler des startenden Teams bekommt den Ball
-  const starter = players.find(p => p.team === startTeam && p.role === "MID");
+  const starter = players.find(p => p.team === startTeam && p.role === "MID")
+              || players.find(p => p.team === startTeam && p.role !== "GK");
   starter.x = W/2 - (startTeam === 0 ? 34 : -34); starter.y = H/2;
   ball.owner = starter;
   if (startTeam === 0) state.active = starter;
@@ -263,7 +330,7 @@ function shoot(p, power01){
 
   // Streuung: aus der Distanz und mit voller Power wird es ungenauer
   const far = Math.abs(goalX - p.x) / 620;
-  const spread = (.028 + power01 * .045) * clamp(far, .25, 1.6);
+  const spread = (.028 + power01 * .045) * clamp(far, .25, 1.6) * mod(p, "aiShotSpread");
   const a = Math.atan2(dy, dx) + rnd(-spread, spread);
   dx = Math.cos(a); dy = Math.sin(a);
 
@@ -287,6 +354,11 @@ function pass(p){
     for (const o of players) if (o.team !== p.team && dist(o, m) < 70) press += 2.2;
     const s = forward + (1 - d/480) * 1.4 - press;
     if (s > bestScore){ bestScore = s; best = m; }
+  }
+  if (!best && p.role !== "GK"){
+    // Kein Feldspieler frei – im 1 gegen 1 bleibt der eigene Torwart
+    const gk = players.find(m => m.team === p.team && m.role === "GK");
+    if (gk && dist(p, gk) > 90 && dist(p, gk) < 460) best = gk;
   }
   if (!best) { shoot(p, .45); return; }
   // Pass mit Vorlage auf die Laufrichtung
@@ -330,7 +402,7 @@ function laneBlocked(p, goal){
     const rx = o.x - p.x, ry = o.y - p.y;
     const along = rx*dx + ry*dy;
     if (along <= 0 || along > range) continue;
-    if (Math.abs(rx*dy - ry*dx) < 27) return true;
+    if (Math.abs(rx*dy - ry*dx) < LANE_W) return true;
   }
   return false;
 }
@@ -359,17 +431,41 @@ function gkLogic(p, dt){
   const gx = ownGoalX(p.team);
   const line = p.team === 0 ? PAD + 24 : W - PAD - 24;
   // Rauslaufen, wenn der Ball nah und frei ist
-  const threat = Math.abs(ball.x - gx) < 190 && (!ball.owner || ball.owner.team !== p.team);
-  const tx = threat ? (p.team === 0 ? clamp(ball.x - 55, line, 165) : clamp(ball.x + 55, W-165, line)) : line;
-  const ty = clamp(H/2 + (ball.y - H/2) * .60, H/2 - GOAL_HALF - 8, H/2 + GOAL_HALF + 8);
+  const threat = Math.abs(ball.x - gx) < 150 && (!ball.owner || ball.owner.team !== p.team);
+  let tx = threat ? (p.team === 0 ? clamp(ball.x - 42, line, 132) : clamp(ball.x + 42, W-132, line)) : line;
+  let ty = clamp(H/2 + (ball.y - H/2) * mod(p, "gkTrack"), H/2 - GOAL_HALF - 8, H/2 + GOAL_HALF + 8);
+
+  // Abwehr: Flugbahn eines scharfen Schusses lesen und zum Kreuzungspunkt hechten
+  let shotIncoming = false, saving = false;
+  if (!ball.owner && ball.z < CROSSBAR){
+    const toGoal = p.team === 0 ? ball.vx < -120 : ball.vx > 120;
+    if (toGoal){
+      const tt = (p.x - ball.x) / ball.vx;
+      if (tt > 0 && tt < 1.5){
+        shotIncoming = true;
+        p.dive += dt;                              // Reaktionszeit laeuft
+        if (p.dive >= mod(p, "gkReact")){          // erst jetzt hechtet er los
+          const cross = ball.y + ball.vy * tt;
+          const read = gkSaveOf(p);                // je nach Stufe liest er die Bahn besser
+          ty = clamp(ty + (cross - ty) * read, H/2 - GOAL_HALF - 8, H/2 + GOAL_HALF + 8);
+          tx = line;
+          saving = true;
+        }
+      }
+    }
+  }
+  if (!shotIncoming) p.dive = 0;
+
   const [ax, ay] = norm(tx - p.x, ty - p.y);
   const d = Math.hypot(tx - p.x, ty - p.y);
-  movePlayer(p, d < 6 ? 0 : ax, d < 6 ? 0 : ay, 186, dt);
+  const gkSpeed = 186 * mod(p, "gkSpeed") * (saving ? GK_DIVE : 1);
+  movePlayer(p, d < 6 ? 0 : ax, d < 6 ? 0 : ay, gkSpeed, dt);
 
   // Ball abwehren / abschlagen
   if (ball.owner === p){
-    const mate = players.filter(m => m.team === p.team && m.role !== "GK")
-                        .sort((a,b) => dist(p,a) - dist(p,b))[1] || null;
+    const mates = players.filter(m => m.team === p.team && m.role !== "GK")
+                         .sort((a,b) => dist(p,a) - dist(p,b));
+    const mate = mates[1] || mates[0] || null;
     const tgt = mate || { x: p.team === 0 ? W*.7 : W*.3, y: rnd(120, H-120) };
     const [dx, dy] = norm(tgt.x - p.x, tgt.y - p.y);
     releaseBall(520, dx, dy, 2.4, p);
@@ -385,7 +481,7 @@ function aiPlayer(p, dt){
     const [hx, hy] = homeTarget(p);
     const [ax, ay] = norm(hx - p.x, hy - p.y);
     const d = Math.hypot(hx - p.x, hy - p.y);
-    movePlayer(p, d < 12 ? 0 : ax, d < 12 ? 0 : ay, 190, dt);
+    movePlayer(p, d < 12 ? 0 : ax, d < 12 ? 0 : ay, 190 * mod(p, "aiSpeed"), dt);
     return;
   }
 
@@ -400,7 +496,7 @@ function aiPlayer(p, dt){
       const d = dist(o, p); if (d < nearest) nearest = d;
       if (d < 78) press++;
     }
-    if (dGoal < 310 && Math.abs(p.y - H/2) < 235 && p.kickCd <= 0 && !laneBlocked(p, goal)){
+    if (dGoal < 310 * mod(p, "aiShotRange") && Math.abs(p.y - H/2) < 235 && p.kickCd <= 0 && !laneBlocked(p, goal)){
       shoot(p, clamp(1 - dGoal/380, .35, 1)); return;
     }
     if (press > 0 && nearest < 62 && p.kickCd <= 0 && Math.random() < .09){ pass(p); return; }
@@ -412,7 +508,7 @@ function aiPlayer(p, dt){
     }
     if (p.y < 70) ay += .8; if (p.y > H-70) ay -= .8;
     [ax, ay] = norm(ax, ay);
-    movePlayer(p, ax, ay, 196, dt);
+    movePlayer(p, ax, ay, 196 * mod(p, "aiSpeed"), dt);
     return;
   }
 
@@ -421,7 +517,7 @@ function aiPlayer(p, dt){
     if (p.role === "ATT"){ tx = (goalX === W ? Math.max(tx, ball.x + 110) : Math.min(tx, ball.x - 110)); }
     const [ax, ay] = norm(tx - p.x, ty - p.y);
     const d = Math.hypot(tx - p.x, ty - p.y);
-    movePlayer(p, d < 14 ? 0 : ax, d < 14 ? 0 : ay, 200, dt);
+    movePlayer(p, d < 14 ? 0 : ax, d < 14 ? 0 : ay, 200 * mod(p, "aiSpeed"), dt);
     return;
   }
 
@@ -429,11 +525,17 @@ function aiPlayer(p, dt){
   const chaser = closestToBall(p.team);
   if (p === chaser){
     const lead = ball.owner ? .16 : .22;
-    const tx = ball.x + ball.vx * lead, ty = ball.y + ball.vy * lead;
+    let tx = ball.x + ball.vx * lead, ty = ball.y + ball.vy * lead;
+    // Gegner am Ball: goal-side stellen, statt von hinten hinterherzulaufen
+    if (ball.owner && ball.owner.team !== p.team){
+      const [gx2, gy2] = norm(ownGoalX(p.team) - ball.x, H/2 - ball.y);
+      tx += gx2 * GOAL_SIDE; ty += gy2 * GOAL_SIDE;
+    }
     const [ax, ay] = norm(tx - p.x, ty - p.y);
     const d = dist(p, ball);
-    if (d < 46 && ball.owner && ball.owner.team !== p.team && p.slideCd <= 0 && Math.random() < .035) startSlide(p);
-    movePlayer(p, ax, ay, 214, dt);
+    if (d < 46 && ball.owner && ball.owner.team !== p.team && p.slideCd <= 0
+        && Math.random() < .035 * mod(p, "aiTackle")) startSlide(p);
+    movePlayer(p, ax, ay, 214 * mod(p, "aiSpeed"), dt);
   } else {
     // Gegenspieler decken
     const opp = players.filter(o => o.team !== p.team && o.role !== "GK" && o !== ball.owner)
@@ -446,13 +548,15 @@ function aiPlayer(p, dt){
     }
     const [ax, ay] = norm(tx - p.x, ty - p.y);
     const d = Math.hypot(tx - p.x, ty - p.y);
-    movePlayer(p, d < 12 ? 0 : ax, d < 12 ? 0 : ay, 198, dt);
+    movePlayer(p, d < 12 ? 0 : ax, d < 12 ? 0 : ay, 198 * mod(p, "aiSpeed"), dt);
   }
 }
 
 /* --------------------- Spielerwechsel ---------------------- */
 function switchPlayer(){
-  const mates = players.filter(p => p.team === 0 && p.role !== "GK" && p !== state.active);
+  let mates = players.filter(p => p.team === 0 && p.role !== "GK" && p !== state.active);
+  // Im 1 gegen 1 gibt es nur einen Feldspieler – dann auf den Torwart wechseln
+  if (!mates.length) mates = players.filter(p => p.team === 0 && p !== state.active);
   if (!mates.length) return;
   mates.sort((a,b) => dist(a, ball) - dist(b, ball));
   state.active = mates[0];
@@ -552,7 +656,7 @@ function ballPickup(dt){
   for (const p of players){
     if (p.kickCd > 0 || p.stun > 0) continue;
     if (ball.lock > 0 && p === ball.lastOwner) continue;
-    const reach = p.slide > 0 ? 34 : (p.role === "GK" ? 30 : (hard ? 16 : 25));
+    const reach = p.slide > 0 ? 34 : (p.role === "GK" ? gkReachOf(p) : (hard ? 16 : 25));
     const d = dist(p, ball);
     if (d < reach && d < bd){ bd = d; best = p; }
   }
@@ -623,7 +727,7 @@ function pressureSteal(dt){
     const d = dist(p, o);
     if (d < 30){
       const protection = o.sprint ? .45 : 1;           // A = enge Ballfuehrung schuetzt den Ball
-      const chance = (1 - d/30) * 1.9 * dt * protection;
+      const chance = (1 - d/30) * 1.9 * dt * protection * mod(p, "steal");
       if (Math.random() < chance){
         const [dx, dy] = norm(p.dx, p.dy);
         releaseBall(230, dx, dy, .3, p);
@@ -651,11 +755,13 @@ function scoreGoal(team){
 
 function updateHud(){
   scoreEl.textContent = state.score[0] + " : " + state.score[1];
-  const t = Math.floor(state.time) + (state.period - 1) * HALF_LENGTH;
+  const t = Math.floor(state.time) + (state.period - 1) * state.halfLen;
   const mm = String(Math.floor(t/60)).padStart(2,"0");
   const ss = String(Math.floor(t%60)).padStart(2,"0");
   clockEl.textContent = mm + ":" + ss;
   periodEl.textContent = state.over ? "Abpfiff" : state.period + ". Halbzeit";
+  chipMode.textContent = state.mode === "1v1" ? "1 vs 1" : "5 vs 5";
+  chipDiff.textContent = DIFFS[state.diff].name;
 }
 
 function endHalf(){
@@ -672,6 +778,7 @@ function endHalf(){
                        : a < b ? "Verloren. Endstand " + a + ":" + b
                                : "Unentschieden " + a + ":" + b;
     overlay.classList.remove("hidden");
+    resumeBtn.hidden = true;
     startBtn.textContent = "NEUES SPIEL";
   }
   updateHud();
@@ -690,7 +797,7 @@ function step(dt){
   }
   state.grace = Math.max(0, state.grace - dt);
   state.time += dt;
-  if (state.time >= HALF_LENGTH){ endHalf(); return; }
+  if (state.time >= state.halfLen){ endHalf(); return; }
 
   for (const p of players){
     p.kickCd  = Math.max(0, p.kickCd - dt);
@@ -908,6 +1015,10 @@ function loop(now){
   if (hit("KeyP") && state.running && !state.over) state.paused = !state.paused;
   if (hit("KeyR")){ newMatch(); state.running = true; state.paused = false; overlay.classList.add("hidden"); }
   if (hit("KeyM")){ soundOn = !soundOn; }
+  if (hit("Escape")){
+    if (overlay.classList.contains("hidden")) openMenu();
+    else if (state.running && !state.over) resumeGame();
+  }
   if (hit("KeyC") && state.running && !state.paused) switchPlayer();
 
   if (state.running && !state.paused && !state.over){
@@ -919,15 +1030,54 @@ function loop(now){
   render();
 }
 
+function openMenu(){
+  state.paused = true;
+  overlay.classList.remove("hidden");
+  startBtn.textContent = "NEUES SPIEL";
+  resumeBtn.hidden = state.over;
+  paintOptions();
+}
+function resumeGame(){
+  overlay.classList.add("hidden");
+  state.paused = false;
+}
+resumeBtn.addEventListener("click", resumeGame);
+
+function paintOptions(){
+  for (const b of document.querySelectorAll("[data-mode]"))
+    b.classList.toggle("active", b.dataset.mode === settings.mode);
+  for (const b of document.querySelectorAll("[data-diff]"))
+    b.classList.toggle("active", b.dataset.diff === settings.diff);
+  chipMode.textContent = settings.mode === "1v1" ? "1 vs 1" : "5 vs 5";
+  chipDiff.textContent = DIFFS[settings.diff].name;
+  if (!state || !state.over){
+    ovText.textContent = settings.mode === "1v1"
+      ? "1 gegen 1: du und dein Torwart gegen einen Gegner und seinen Keeper. Mit C wechselst du zwischen Feldspieler und Torwart."
+      : "5 gegen 5: steuere dein Team, halte den Ball und triff ins Tor. Bewegung mit den Pfeiltasten.";
+  }
+}
+
+for (const b of document.querySelectorAll(".opt")){
+  b.addEventListener("click", () => {
+    if (b.dataset.mode) settings.mode = b.dataset.mode;
+    if (b.dataset.diff) settings.diff = b.dataset.diff;
+    audioUnlock(); beep(620, .05, "sine", .05);
+    paintOptions();
+  });
+}
+
 startBtn.addEventListener("click", () => {
   audioUnlock();
-  if (state.over || !state.running) newMatch();
+  newMatch();                       // startet immer frisch mit den gewaehlten Einstellungen
   state.running = true; state.paused = false;
   overlay.classList.add("hidden");
+  resumeBtn.hidden = true;
+  startBtn.textContent = "ANPFIFF";
   sfxWhistle();
 });
 
 newMatch();
+paintOptions();
 requestAnimationFrame(loop);
 </script>
 </body>
